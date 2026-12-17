@@ -33,11 +33,21 @@ if (is_plugin_active('paid-memberships-pro/paid-memberships-pro.php') === false)
 class SA_Paidmembershipspro extends FormInterface
 {
     /**
-     * Form Session Variable
+     * Form Session Variable.
      *
      * @var stirng
      */
+     
+
     private $form_session_var = FormSessionVars::PAID_MEMBERSHIP_PRO;
+    /**
+     * Form Session Variable.
+     *
+     * @var stirng
+     */
+     
+
+    private $form_session_var2 = FormSessionVars::PAID_MEMBERSHIP_PRO_POPUP;
     
     /**
      * Construct function
@@ -56,7 +66,10 @@ class SA_Paidmembershipspro extends FormInterface
         add_action('pmpro_order_status_refunded', array( $this, 'triggerSmsStatusRefunded' ), 10, 2);
         add_action('pmpro_order_status_review', array( $this, 'triggerSmsStatusReview' ), 10, 2);
         add_action('pmpro_order_status_token', array( $this, 'triggerSmsStatusToken' ), 10, 2);
-        add_action('pmpro_checkout_after_user_fields', array( $this, 'addPhoneField' ), 10);
+		if (smsalert_get_option('otp_enable', 'smsalert_pmp_general') === 'on') {
+		  add_filter('pmpro_checkout_user_creation_checks', array( $this, 'validateAndSendOTP' ), 10,2);	
+          add_action('pmpro_checkout_after_user_fields', array( $this, 'modifyGlobalVaribale' ), 10);
+		} 
         add_action('pmpro_checkout_before_submit_button', array( $this, 'pmproFormCheckoutOtp' ), 10);
         add_filter('login_form_top', array( $this,'pmproFormLoginOtp' ), 10);
         add_action('smsalert_followup_sms',  array($this, 'sendReminderSms'));
@@ -91,17 +104,113 @@ class SA_Paidmembershipspro extends FormInterface
     }
 
     /**
-     * Add phone field.
+     * Enable phone field.
+     *
+     * @return boolean
+     */
+    public function enablePhoneField($include)
+    {
+		global $pmpro_requirebilling;
+        if (!$pmpro_requirebilling) {		
+		   return false;
+        }
+        return $include;		
+    }
+	
+	/**
+     * Enable phone field.
+     *
+     * @return boolean
+     */
+    public function hidePaymentDetails($include)
+    {
+        return true;		
+    }
+	
+	/**
+	 * Normalise a phone number for comparison.
+	 */
+	private function normalizePhone($phone)
+	{
+		$phone = SmsAlertcURLOTP::checkPhoneNos($phone);
+		return preg_replace('/[^0-9]/', '', (string) $phone);
+	}
+	
+    /**
+	 * validate and send otp.
+	 */
+	public function validateAndSendOTP($is_valid, $pmpro_level)
+	{
+		if (!$is_valid) {
+			return $is_valid;
+		}
+		global $bphone, $pmpro_error_fields, $username, $bemail, $smsalert_phoneLogic;
+		SmsAlertUtility::checkSession();
+
+		if (!empty($bphone) && !empty($_SESSION['sa_pm_mobile_verified'])
+			&& $_SESSION['sa_pm_mobile_verified'] === $this->normalizePhone($bphone)) {
+			return $is_valid;
+		}
+
+		SmsAlertUtility::initialize_transaction($this->form_session_var2);
+
+		if (empty($bphone) || !SmsAlertUtility::validatePhoneNumber($bphone)) {
+			pmpro_setMessage(
+				str_replace('##phone##', SmsAlertcURLOTP::checkPhoneNos($bphone), $smsalert_phoneLogic->_get_otp_invalid_format_message()),
+				'pmpro_error'
+			);
+			$pmpro_error_fields[] = 'bphone';
+			return false;
+		}
+
+		// 4. Duplicate phone check.
+		if (smsalert_get_option('allow_multiple_user', 'smsalert_general') !== 'on') {
+			$getusers = SmsAlertUtility::getUsersByPhone('billing_phone', $bphone);
+			if (count($getusers) > 0) {
+				pmpro_setMessage(__('An account is already registered with this mobile number!', 'sms-alert'), 'pmpro_error');
+				$pmpro_error_fields[] = 'bphone';
+				return false;
+			}
+		}
+
+		$this->processFormFields($username, $bemail, '', $bphone);
+
+		pmpro_setMessage(__('Please verify your mobile number with OTP.', 'sms-alert'), 'pmpro_error');
+		$pmpro_error_fields[] = 'bphone';
+		return false;
+	}
+
+    /**
+     * Initialise the otp verification.
+     *
+     * @param string $username username
+     * @param string $email    email
+     * @param string $password password
+     * @param string $phone    phone
+     *
+     * @return array
+     */    
+    public function processFormFields($username, $email, $password, $phone)
+    {
+        global $smsalert_phoneLogic;
+        $extra_data= null;       
+        $phone = preg_replace('/[^0-9]/', '', $phone);
+        smsalert_site_challenge_otp('test', $email, $password, $phone, 'phone', $extra_data);
+    }
+	
+	/**
+     * Modify global variable.
      *
      * @return void
      */
-    public function addPhoneField()
-    {  
-        global $pmpro_requirebilling;
+    public function modifyGlobalVaribale()
+    {
+		global $pmpro_requirebilling;
         if (!$pmpro_requirebilling) {
-              echo '<label for="billing_phone">'. esc_html__('Phone', 'sms-alert').'</label>
-				<input id="bphone" name="billing_phone" type="text" class="billing_phone pmpro_required" size="30" value="" autocomplete="off"/>';
-        }    
+           $pmpro_requirebilling = true;
+		   add_filter('pmpro_hide_billing_address_fields', array( $this, 'enablePhoneField' ), 10,1);
+		   add_filter('pmpro_hide_payment_information_fields', array( $this, 'hidePaymentDetails' ), 10,1);
+        }	
     }
     
     /**
@@ -114,9 +223,9 @@ class SA_Paidmembershipspro extends FormInterface
      */
     public function saUpdateBillingPhone($billing_phone, $user_id)
     {
-        if (isset($_POST['bphone'])) {
-            $phone = !empty($_POST['bphone'])?sanitize_text_field(wp_unslash($_POST['bphone'])):'';
-            return ( ! empty($billing_phone) ) ? $billing_phone : $phone;
+		global $bphone;
+        if (!empty($bphone)) {
+            return $bphone;
         }
         return $billing_phone;
     }
@@ -129,7 +238,7 @@ class SA_Paidmembershipspro extends FormInterface
     public function pmproFormCheckoutOtp()
     {
         if (smsalert_get_option('otp_enable', 'smsalert_pmp_general') === 'on') {
-            echo do_shortcode('[sa_verify phone_selector=" #bphone" submit_selector= " #pmpro_btn-submit"]');
+            echo do_shortcode('[sa_verify phone_selector="#bphone" submit_selector= " #pmpro_btn-submit"]');
         }
            
     }
@@ -165,23 +274,11 @@ class SA_Paidmembershipspro extends FormInterface
         $source            = 'paid-memberships-pro';
         $status     = !empty($order->status) ? $order->status : "";
         $order_id          = !empty($order->id) ? $order->id : "";
-        ;
-        global $wpdb; 
         $expired           = !empty($membership->enddate) ? $membership->enddate : "";
         $expiry            = wp_date("Y-m-d H:i:s", $expired); 
         $buyerMob          = $order->billing->phone;
-        $table_name        = $wpdb->prefix .'smsalert_renewal_reminders';
         
-        $subscription_details = $wpdb->get_results(
-			$wpdb->prepare(
-				"SELECT next_payment_date, notification_sent_date
-				FROM `" . esc_sql($table_name) . "`
-				WHERE subscription_id = %d
-				AND source = %s",
-				$order_id,
-				$source
-			)
-		);
+        $subscription_details = SMSAlert_DB::getRenewalReminderById($order_id,$source);
         if ('success' === $status && 'on' === $customerNotify && $expiry) {
             $scheduler_data = get_option('smsalert_pmp_renewal_scheduler');
             if (isset($scheduler_data['cron']) && ! empty($scheduler_data['cron']) ) {
@@ -194,35 +291,15 @@ class SA_Paidmembershipspro extends FormInterface
 						->format('Y-m-d');
                     if ($sdata['frequency'] > 0 && $sdata['message'] != '' ) {
                         if ($subscription_details ) {
-                      
-                            $wpdb->update(
-                                $table_name,
-                                array(
-                                'next_payment_date' => $next_payment_date,
-                                'source'     => $source,
-                                'subscription_text' => $sdata['message'],
-                                'notification_sent_date' => $notify_days_before,
-                                ),
-                                array( 'subscription_id' => $order_id )
-                            );
-                        } else {  
-                            $wpdb->insert(
-                                $table_name,
-                                array(
-                                'subscription_id'        => $order_id,
-                                'subscription_text'      => $sdata['message'],
-                                'next_payment_date'      => $next_payment_date,
-                                'source'                 => $source,
-                                'notification_sent_date' => $notify_days_before,
-                                
-                                )
-                            );
+                            SMSAlert_DB::updateRenewalReminder($order_id, $source, array('next_payment_date' => $next_payment_date,'source'     => $source,'subscription_text' => $sdata['message'],'notification_sent_date' => $notify_days_before));
+                        } else {
+                            SMSAlert_DB::addRenewalReminder($order_id, $source, $sdata['message'], $next_payment_date,$notify_days_before);
                         }
                     }
                 }
             }
         } else {
-            $wpdb->delete($table_name, array( 'subscription_id' => $order_id ));
+            SMSAlert_DB::deleteRenewalReminder($order_id,$source);
         }
     }
     
@@ -233,23 +310,13 @@ class SA_Paidmembershipspro extends FormInterface
      */
     function sendReminderSms()
     {    
-        global $wpdb, $order;
+        global $order;
         $customerNotify       = smsalert_get_option('customer_notify', 'smsalert_pmp_renewal', 'on');
         $source               = 'paid-memberships-pro';
-        $table_name           = $wpdb->prefix . 'smsalert_renewal_reminders'; 
         $schedulerData        = get_option('smsalert_pmp_reminder_scheduler');
         $today                = new DateTime();
         $today                = $today->format('Y-m-d');
-        $subscription_details = $wpdb->get_results(
-			$wpdb->prepare(
-				"SELECT *
-				FROM `" . esc_sql($table_name) . "`
-				WHERE notification_sent_date = %s
-				AND source = %s",
-				$today,
-				$source
-			)
-		);
+        $subscription_details = SMSAlert_DB::getRenewalReminder($today,$source);
         if ('on' === $customerNotify && $subscription_details) { 
             foreach ( $subscription_details as $subscription ) {
                 $subscription_id                  = $subscription->subscription_id;
@@ -465,7 +532,6 @@ class SA_Paidmembershipspro extends FormInterface
     {
         if (!empty($level_id)) {
             $data                 = (object) array('user_id'=>$user_id);
-            $userName           = get_user_meta($user_id, 'nickname', true);
             $buyerNumber        = get_user_meta($user_id, 'billing_phone', true);
             $customerMessage     = smsalert_get_option('customer_sms_pmp_body_active', 'smsalert_pmp_message', '');
             $customerNotify    = smsalert_get_option('customer_pmp_notify_active', 'smsalert_pmp_general', 'on');
@@ -512,6 +578,8 @@ class SA_Paidmembershipspro extends FormInterface
       */
     public function triggerSmsOrderStatusSuccess($user_id, $order)
     {
+		unset($_SESSION['login_otp_success']);
+		unset($_SESSION['sa_pm_mobile_verified']);
         $this->setMembershipReminder($order);
         $this->sendSmsOn($order);
     } 
@@ -712,7 +780,7 @@ class SA_Paidmembershipspro extends FormInterface
         $membership_start_date,
         $membership_expiration_date,
         $address1,
-        $address1,
+        $address2,
         $city,
         $state,
         $zip,
@@ -802,15 +870,15 @@ class SA_Paidmembershipspro extends FormInterface
      */
     public function handle_failed_verification( $user_login, $user_email, $phone_number, $extra_data )
     {
-        SmsAlertUtility::checkSession();
-        if (isset($_SESSION[$this->form_session_var]) === false) {
+         SmsAlertUtility::checkSession();
+        if (! isset($_SESSION[ $this->form_session_var ]) && ! isset($_SESSION[ $this->form_session_var2 ])) {
             return;
         }
-        if (! empty($extra_data['option']) && 'smsalert-validate-otp-form' === $extra_data['option'] ) {
+        if (isset($_SESSION[ $this->form_session_var ]) ) {
+            smsalert_site_otp_validation_form($user_login, $user_email, $phone_number, SmsAlertUtility::_get_invalid_otp_method(), 'phone', false);
+        }
+        if (isset($_SESSION[ $this->form_session_var2 ])) {
             wp_send_json(SmsAlertUtility::_create_json_response(__('Invalid one time passcode. Please enter a valid passcode.', 'sms-alert'), 'error'));
-            exit();
-        } else {
-            $_SESSION[$this->form_session_var] = 'verification_failed';
         }
     }
 
@@ -827,18 +895,18 @@ class SA_Paidmembershipspro extends FormInterface
      * @return void
      */
     public function handle_post_verification($redirectTo, $userLogin, $userEmail, $password, $phoneNumber, $extraData)
-    {
-        SmsAlertUtility::checkSession();
-        if (isset($_SESSION[$this->form_session_var]) === false) {
-            return;
-        }
-        if (! empty($extraData['option']) && 'smsalert-validate-otp-form' === $extraData['option'] ) {
-            wp_send_json(SmsAlertUtility::_create_json_response(__('OTP Validated Successfully.', 'sms-alert'), 'success'));
-            exit();
-        } else {
-            $_SESSION[$this->form_session_var] = 'validated';
-        }
-    }
+	{
+		SmsAlertUtility::checkSession();
+		if (!isset($_SESSION[$this->form_session_var]) && !isset($_SESSION[$this->form_session_var2])) {
+			return;
+		}
+		$_SESSION['sa_pm_mobile_verified'] = $this->normalizePhone($phoneNumber);
+		$_SESSION['login_otp_success'] = true;
+
+		if (isset($_SESSION[$this->form_session_var2])) {
+			wp_send_json(SmsAlertUtility::_create_json_response(__('OTP Validated Successfully.', 'sms-alert'), 'success'));
+		}
+	}
 
     /**
      * Clear otp session variable
@@ -848,6 +916,7 @@ class SA_Paidmembershipspro extends FormInterface
     public function unsetOTPSessionVariables()
     {
         unset($_SESSION[$this->form_session_var]);
+        unset($_SESSION[$this->form_session_var2]);
     }
 
     /**
@@ -860,11 +929,7 @@ class SA_Paidmembershipspro extends FormInterface
     public function is_ajax_form_in_play($isAjax)
     {
         SmsAlertUtility::checkSession();
-        if (!empty($_SESSION[$this->form_session_var]) && $_SESSION[$this->form_session_var] === true) {
-            return true;
-        } else {
-            return $isAjax;
-        }
+        return ( isset($_SESSION[ $this->form_session_var2 ]) ) ? true : $isAjax;
     }
 }
 new SA_Paidmembershipspro();

@@ -11,11 +11,11 @@
  * Plugin Name: SMSAlert - WooCommerce
  * Plugin URI: https://wordpress.org/plugins/sms-alert/
  * Description: This is a WooCommerce add-on. By Using this plugin admin and buyer can get notification after placing order via sms using SMS Alert.
- * Version: 4.0.4
+ * Version: 4.0.5
  * Author: Cozy Vision Technologies Pvt. Ltd.
  * Author URI: https://www.smsalert.co.in
  * WC requires at least: 4.6
- * WC tested up to: 11.1
+ * WC tested up to: 11.3
  * Text Domain: sms-alert
  * License: GPLv2
  */
@@ -127,7 +127,7 @@ function smsalert_sanitize_array( $arr )
  *
  * @return array
  */
-function create_smsalert_cookie( $cookie_key, $cookie_value )
+function smsalert_create_cookie( $cookie_key, $cookie_value )
 {
     ob_start();
     setcookie($cookie_key, $cookie_value, time() + ( 15 * 60 ));
@@ -141,7 +141,7 @@ function create_smsalert_cookie( $cookie_key, $cookie_value )
  *
  * @return array
  */
-function clear_smsalert_cookie( $cookie_key )
+function smsalert_clear_cookie( $cookie_key )
 {
     if (isset($_COOKIE[ $cookie_key ]) ) {
         unset($_COOKIE[ $cookie_key ]);
@@ -156,7 +156,7 @@ function clear_smsalert_cookie( $cookie_key )
  *
  * @return array
  */
-function get_smsalert_cookie( $cookie_key )
+function smsalert_get_cookie( $cookie_key )
 {
     if (! isset($_COOKIE[ $cookie_key ]) ) {
         return false;
@@ -193,7 +193,7 @@ function smsalert_get_option( $option, $section, $default = '' )
  *
  * @return array
  */
-function get_smsalert_template( $filepath, $datas, $ret = false )
+function smsalert_get_template( $filepath, $datas, $ret = false )
 {
     if ($ret ) {
         ob_start();
@@ -236,7 +236,7 @@ class smsalert_WC_Order_SMS
         
         add_action('init', array( $this, 'registerHookSendSms' ));
 
-        add_action('woocommerce_checkout_update_order_meta', array( $this, 'buyerNotificationUpdateOrderMeta' ));
+       // add_action('woocommerce_checkout_create_order', array( $this, 'buyerNotificationUpdateOrderMeta' ),10,2);
         add_action('woocommerce_order_status_changed', array( 'WooCommerceCheckOutForm', 'trigger_after_order_place' ), 10, 3);
         add_action('woocommerce_checkout_order_processed', array( $this, 'saWcOrderPlace' ), 10, 1);
         if (!did_action('woocommerce_checkout_order_processed') && is_admin()) {
@@ -295,8 +295,8 @@ class smsalert_WC_Order_SMS
      */
     public function wcUserCreated( $user_id )
     {
-        $billing_phone = ( ! empty($_POST['billing_phone']) ) ? sanitize_text_field(wp_unslash($_POST['billing_phone'])) : null;
-        $billing_phone = apply_filters('sa_get_user_phone_no', $billing_phone, $user_id);
+        //$billing_phone = ( ! empty($_POST['billing_phone']) ) ? sanitize_text_field(wp_unslash($_POST['billing_phone'])) : null;
+        $billing_phone = apply_filters('sa_get_user_phone_no', '', $user_id);
         $billing_phone = SmsAlertcURLOTP::checkPhoneNos($billing_phone);
         update_user_meta($user_id, 'billing_phone', $billing_phone);
         do_action('smsalert_after_update_new_user_phone', $user_id, $billing_phone);
@@ -547,11 +547,13 @@ class smsalert_WC_Order_SMS
     public function smsalertSmsAutoload( $class )
     {
 
+        include_once 'classes/db.php';
         include_once 'handler/smsalert_logic_interface.php';
         include_once 'handler/smsalert_phone_logic.php';
         include_once 'helper/sessionVars.php';
         include_once 'helper/utility.php';
         include_once 'helper/constants.php';
+        include_once 'helper/otp-throttle.php';
         include_once 'helper/curl.php';
 
         if (stripos($class, 'smsalert_') !== false ) {
@@ -876,6 +878,8 @@ class smsalert_WC_Order_SMS
         wp_clear_scheduled_hook('smsalert_balance_notify');
         wp_clear_scheduled_hook('smsalert_followup_sms');
         wp_clear_scheduled_hook('booking_reminder_sendsms_hook');
+        wp_clear_scheduled_hook('cod_to_prepaid_cart_notification_sendsms_hook');
+        wp_clear_scheduled_hook('ab_cart_notification_sendsms_hook');
     }
 
     /**
@@ -967,13 +971,24 @@ class smsalert_WC_Order_SMS
             return;
         }
 
-        $update_id = ! empty($update_id) ? $update_id : 0;
         global $wpdb;
+		$update_id = ! empty( $update_id ) ? absint( $update_id ) : 0;
 
-        $uids = $wpdb->get_col($wpdb->prepare(
-            "SELECT ID FROM {$wpdb->users} WHERE {$wpdb->users}.ID > %d order by ID asc limit 100",
-            $update_id
-        ));
+		$after_id = function ( $query ) use ( $wpdb, $update_id ) {
+			$query->query_where .= $wpdb->prepare( " AND {$wpdb->users}.ID > %d", $update_id );
+		};
+
+		add_action( 'pre_user_query', $after_id );
+
+		$uids = get_users( array(
+			'blog_id' => 0,
+			'fields'  => 'ID',
+			'orderby' => 'ID',
+			'order'   => 'ASC',
+			'number'  => 100,
+		) );
+
+		remove_action( 'pre_user_query', $after_id );
         if (0 === count($uids) ) {
             wp_send_json(
                 array(
@@ -1051,7 +1066,7 @@ class smsalert_WC_Order_SMS
                 'username'     => $username,
                 'admin_url'    => admin_url(),
                 );
-                $emailcontent = get_smsalert_template('template/emails/smsalert-low-bal.php', $params, true);
+                $emailcontent = smsalert_get_template('template/emails/smsalert-low-bal.php', $params, true);
 
                 if ($credit <= $low_bal_val ) {
                     wp_mail($to_mail, '❗ ✱ SMS Alert ✱ Low Balance Alert', $emailcontent, 'content-type:text/html');
@@ -1090,7 +1105,7 @@ class smsalert_WC_Order_SMS
                 'date'          => $date,
                 'admin_url'     => admin_url(),
                 );
-                $dailyemailcontent = get_smsalert_template('template/emails/daily-email-alert.php', $params, true);
+                $dailyemailcontent = smsalert_get_template('template/emails/daily-email-alert.php', $params, true);
                 update_option('smsalert_background_dBal_task', array( 'last_updated_dBal_alert' => current_datetime()->format('Y-m-d') ));// update last time and date.
                 wp_mail($to_mail, '✱ SMS Alert ✱ Daily  Balance Alert ', $dailyemailcontent, 'content-type:text/html');
             }
@@ -1103,12 +1118,12 @@ class smsalert_WC_Order_SMS
      *
      * @return void
      */
-    public function buyerNotificationUpdateOrderMeta( $order_id )
+   /*  public function buyerNotificationUpdateOrderMeta( $order_id, $data )
     {
         if (! empty($_POST['buyer_sms_notify']) ) {
-            update_post_meta($order_id, '_buyer_sms_notify', sanitize_text_field(wp_unslash($_POST['buyer_sms_notify'])));
+            $order->update_meta_data( '_buyer_sms_notify', sanitize_text_field( wp_unslash( $_POST['buyer_sms_notify'] ) ) );
         }
-    }
+    } */
 
     /**
      * Executes on order place event from woocommerce.
@@ -1131,7 +1146,7 @@ class smsalert_WC_Order_SMS
  *
      * @return void
  */
-add_action('plugins_loaded', 'loadSaWcOrderSms');
+add_action('plugins_loaded', 'smsalert_loadSaWcOrderSms');
 //add_action('init', array('SMSAlert_WC_Order_SMS','localization_setup'));
 
 /**
@@ -1141,7 +1156,7 @@ add_action('plugins_loaded', 'loadSaWcOrderSms');
  *
  * @return void
  */
-function additionalCronIntervals( $intervals )
+function smsalert_additionalCronIntervals( $intervals )
 {
     $intervals['sendsms_interval'] = array(
     'interval' => CART_CRON_INTERVAL * 60,
@@ -1154,14 +1169,14 @@ function additionalCronIntervals( $intervals )
     return $intervals;
 }
 
-add_filter('cron_schedules', 'additionalCronIntervals');
+add_filter('cron_schedules', 'smsalert_additionalCronIntervals');
 
 /**
  * Executed on plugin load.
  *
  * @return void
  */
-function loadSaWcOrderSms()
+function smsalert_loadSaWcOrderSms()
 {
     $smsalert = SMSAlert_WC_Order_SMS::init();
 }

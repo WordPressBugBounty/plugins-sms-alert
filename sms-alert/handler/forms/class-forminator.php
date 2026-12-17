@@ -110,14 +110,14 @@ class SA_Forminator extends FormInterface
         setTimeout(function() {
             if (jQuery(".modal.smsalertModal").length==0)    
             {            
-            var popup = \''.str_replace(array("\n","\r","\r\n"), "", (get_smsalert_template("template/otp-popup.php", array(), true))).'\';
+            var popup = \''.str_replace(array("\n","\r","\r\n"), "", (smsalert_get_template("template/otp-popup.php", array(), true))).'\';
             jQuery("body").append(popup);
             }
         }, 200);
 		});
         ';        
             if (! wp_script_is('sainlinescript-handle-footer', 'enqueued') ) {
-                   wp_register_script('sainlinescript-handle-footer', '', [], '', true);
+                   wp_register_script('sainlinescript-handle-footer', '', [], SmsAlertConstants::SA_VERSION, true);
                    wp_enqueue_script('sainlinescript-handle-footer');
             }        
             wp_add_inline_script("sainlinescript-handle-footer", $inline_script);    

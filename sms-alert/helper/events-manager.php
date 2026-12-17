@@ -257,10 +257,7 @@ class SmsAlertEMBooking
                 $admin_message = str_replace('[#_BOOKINGSTATUS]', $booking_status[ $current_booking ], $admin_message);
                 do_action('smsalert_send_sms', $admin_phone_number, self::parseSmsBody($admin_message, $booking));
             }
-        } else {
-            echo 'wpdev_booking not found';
         }
-        exit();
     }
 
     /**
@@ -286,10 +283,8 @@ class SmsAlertEMBooking
                 $admin_message = str_replace('[#_BOOKINGSTATUS]', $booking_status[ $current_booking ], $admin_message);
                 do_action('smsalert_send_sms', $admin_phone_number, self::parseSmsBody($admin_message, $booking));
             }
-        } else {
-            echo 'wpdev_booking not found';
         }
-        exit();
+		return $result;
     }
 
     /**

@@ -51,6 +51,7 @@ class FormSessionVars
     const UULTRA_REG                  = 'uultra_user_registration';
     const SIMPLR_REG                  = 'simplr_registration';
     const BUDDYPRESS_DEFAULT_REG      = 'buddyPress_user_registration';
+	const BUDDYPRESS_POPUP            = 'buddyPress_user_registration_popup';
     const PIE_POPUP                   = 'pie_form_popup';
     const UMR_POPUP                   = 'umr_form_popup';
     const PIE_REG_STATUS              = 'pie_user_registration_status';
@@ -91,6 +92,7 @@ class FormSessionVars
     const WP_EASY_APPOINTMENTS        = 'easy_appointments';
     const GRAVITY_FORM                = 'gravity_form';
     const PAID_MEMBERSHIP_PRO         = 'paid-membershippro';
+    const PAID_MEMBERSHIP_PRO_POPUP   = 'paid-membershippro_popup';
     const ELEMENTOR_FORM              = 'elementor-form';
     const EVEREST_FORM                = 'everest_form';
     const FORM_MAKER                  = 'form_maker';

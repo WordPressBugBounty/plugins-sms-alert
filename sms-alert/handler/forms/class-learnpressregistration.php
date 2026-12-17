@@ -39,7 +39,7 @@ class LearnpressRegistrationForm extends FormInterface
      */
     private $form_session_var = FormSessionVars::LEARNPRESS_DEFAULT_REG;
 
-
+    private $submitted_phone = '';
     /**
      * Handle OTP form
      *
@@ -47,11 +47,30 @@ class LearnpressRegistrationForm extends FormInterface
      */
     public function handleForm()
     {
-        add_filter('learn-press/new-user-data', array( $this, 'learnpressSiteRegistrationErrors' ), 8, 1);
+        add_action('lp/before_create_new_customer', array( $this, 'learnpressSiteRegistrationErrors' ), 8, 6);
         add_filter('learn-press/after-form-register-fields', array( $this, 'smsalertLearnpressAddPhoneField' ));
         add_action('register_form', array( $this, 'lpSiteRegistrationOtp' ));
+		add_filter('sa_get_user_phone_no', array( $this, 'saUpdateBillingPhone' ), 10, 2);
     }
-
+	
+	    /**
+     * Update phone field
+     *
+     * @param string $billing_phone billing phone
+     * @param int    $user_id       user id
+     *
+     * @return void
+     */
+    public function saUpdateBillingPhone($billing_phone, $user_id)
+    {
+        if ( ! empty( $billing_phone ) ) {
+			return SmsAlertcURLOTP::checkPhoneNos( $billing_phone );
+		}
+		if ( '' !== $this->submitted_phone ) {
+			return SmsAlertcURLOTP::checkPhoneNos( $this->submitted_phone );
+		}
+		return $billing_phone;
+    }
 
     /**
      * This function displays a OTP button on registration form.
@@ -79,24 +98,6 @@ class LearnpressRegistrationForm extends FormInterface
     }
 
     /**
-     * Show error message if found.
-     *
-     * @param string $error_hook error hook if defined.
-     * @param string $err_msg    error message.
-     * @param string $type       error type.
-     *
-     * @return object
-     */
-    public function show_error_msg( $error_hook = null, $err_msg = null, $type = null )
-    {
-        if (isset($_SESSION[ $this->form_session_var2 ]) ) {
-            wp_send_json(SmsAlertUtility::_create_json_response($err_msg, $type));
-        } else {
-            return new WP_Error($error_hook, $err_msg);
-        }
-    }
-
-    /**
      * Show Learnpress site registration errors.
      *
      * @param array  $datas    posted data by user.
@@ -106,44 +107,57 @@ class LearnpressRegistrationForm extends FormInterface
      *
      * @return array
      */
-    public function learnpressSiteRegistrationErrors( $datas = null, $username = null, $password = null, $email = null )
+    public function learnpressSiteRegistrationErrors( $email, $username, $password, $confirm_password, $args, $update_meta )
     {
-        SmsAlertUtility::checkSession();        
-        $errors = array();
+        if (isset($_POST['learn-press-register-nonce']) && !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['learn-press-register-nonce'])), 'learn-press-register')) {
+		   return;	
+		}
+        SmsAlertUtility::checkSession();
+        $user_phone = ( ! empty($_POST['billing_phone']) ) ? sanitize_text_field(wp_unslash($_POST['billing_phone'])) : '';
+		$this->submitted_phone = $user_phone;
         if (isset($_SESSION['sa_lpress_mobile_verified']) ) {
             unset($_SESSION['sa_lpress_mobile_verified']);
-            return $datas;
+            return;
         }
-
-        if (! empty($datas) ) {
-            $username = $datas['user_login'];
-            $email    = $datas['user_email'];
-            $password = $datas['user_pass'];
+        
+        if (isset($_REQUEST['option']) && 'smsalert_register_with_otp' === sanitize_text_field(wp_unslash($_REQUEST['option'])) ) {
             SmsAlertUtility::initialize_transaction($this->form_session_var);
         }
+		
+        if ('on' !== smsalert_get_option('allow_multiple_user', 'smsalert_general') && ! SmsAlertUtility::isBlank($user_phone) ) {
 
-        return $this->processFormFields($username, $email, $errors, $password, $_POST);
+            $getusers = SmsAlertUtility::getUsersByPhone('billing_phone', $user_phone);
+            if (count($getusers) > 0 ) {
+				throw new Exception( esc_html__('An account is already registered with this mobile number. Please login.', 'sms-alert'), 102 );
+            }
+        }
+
+        if (isset($user_phone) && SmsAlertUtility::isBlank($user_phone) ) {
+			throw new Exception( esc_html__('Please enter phone number.', 'sms-alert'), 103 );
+        }
+
+        return $this->processFormFields($username, $email, $password, $user_phone);
     }
-
+    
     /**
-     * Initialise the otp verification.
+     * This function processed form fields.
      *
-     * @param string $username registered username.
-     * @param string $email    user email id.
-     * @param object $errors   form error if found.
-     * @param string $password user password.
+     * @param string $username User name.
+     * @param string $email    Email Id.
+     * @param array  $errors   Errors array.
+     * @param string $password Password.
      *
-     * @return array
+     * @return void
      */
-    public function processFormFields( $username, $email, $errors, $password, $data )
+    public function processFormFields( $username, $email, $password, $user_phone )
     {
         global $smsalert_phoneLogic;
-        $phone = ( ! empty($data['billing_phone']) ) ? sanitize_text_field(wp_unslash($data['billing_phone'])) : '';
+        $phone_num = preg_replace('/[^0-9]/', '', $user_phone);
 
-        if (! isset($phone) || ! SmsAlertUtility::validatePhoneNumber($phone) ) {
-            return new WP_Error('billing_phone_error', str_replace('##phone##', SmsAlertcURLOTP::checkPhoneNos($phone), $smsalert_phoneLogic->_get_otp_invalid_format_message()));
+        if (! isset($phone_num) || ! SmsAlertUtility::validatePhoneNumber($phone_num) ) {
+			throw new Exception( esc_html(str_replace('##phone##', $phone_num, $smsalert_phoneLogic->_get_otp_invalid_format_message())), 103 );
         }
-        smsalert_site_challenge_otp($username, $email, $errors, $phone, 'phone', $password);
+        smsalert_site_challenge_otp($username, $email, '', $phone_num, 'phone', $password);
     }
 
     /**
@@ -175,7 +189,7 @@ class LearnpressRegistrationForm extends FormInterface
             return;
         }
         if (isset($_SESSION[ $this->form_session_var ]) ) {
-            smsalert_site_otp_validation_form($user_login, $user_email, $phone_number, SmsAlertUtility::_get_invalid_otp_method(), 'phone', false);
+            wp_send_json(SmsAlertUtility::_create_json_response(__('Invalid one time passcode. Please enter a valid passcode.', 'sms-alert'), 'error'));
         }
     }
 
@@ -193,11 +207,14 @@ class LearnpressRegistrationForm extends FormInterface
      */
     public function handle_post_verification( $redirect_to, $user_login, $user_email, $password, $phone_number, $extra_data )
     {
-        SmsAlertUtility::checkSession();
+         SmsAlertUtility::checkSession();
         if (! isset($_SESSION[ $this->form_session_var ]) ) {
             return;
         }
         $_SESSION['sa_lpress_mobile_verified'] = true;
+        if (isset($_SESSION[ $this->form_session_var ]) ) {
+            wp_send_json(SmsAlertUtility::_create_json_response(__('OTP Validated Successfully.', 'sms-alert'), 'success'));
+        }
     }
 
     /**
@@ -221,7 +238,7 @@ class LearnpressRegistrationForm extends FormInterface
     public function is_ajax_form_in_play( $is_ajax )
     {
         SmsAlertUtility::checkSession();
-        return $is_ajax;
+        return isset($_SESSION[ $this->form_session_var ]) ? true : $is_ajax;
     }
 
     /**

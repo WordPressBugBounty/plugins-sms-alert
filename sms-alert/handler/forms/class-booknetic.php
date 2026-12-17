@@ -286,7 +286,7 @@ class SMBooknetic extends FormInterface
             '[staff_id]',
             '[staff_name]',
             '[staff_email]',
-            '[staff_Phone]',
+            '[staff_phone]',
             '[location_id]',
             '[location_name]',
             '[location_address]',
@@ -339,7 +339,7 @@ class SMBooknetic extends FormInterface
         $variable['[staff_id]']          = 'Staff Id';
         $variable['[staff_name]']        = 'Staff Name';
         $variable['[staff_email]']       = 'Staff Email';
-        $variable['[staff_Phone]']       = 'Staff Phone';
+        $variable['[staff_phone]']       = 'Staff Phone';
         $variable['[location_id]']       = 'Location Id';
         $variable['[location_name]']     = 'Location Name';
         $variable['[location_address]']  = 'Location Address';

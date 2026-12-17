@@ -35,9 +35,9 @@ if (!defined('ABSPATH')) {
  * @author   SMS Alert <support@cozyvision.com>
  * @license  URI: http://www.gnu.org/licenses/gpl-2.0.html
  * @link     https://www.smsalert.co.in/
- * SAExitIntentWidget class
+ * SMSAlertExitIntentWidget class
  */
-class SAExitIntentWidget extends Widget_Base
+class SMSAlertExitIntentWidget extends Widget_Base
 {
     
     /**
@@ -219,8 +219,7 @@ class SAExitIntentWidget extends Widget_Base
                 'name'     => 'form_container_background',
                 'label'    => __('Background', 'sms-alert'),
                 'types'    => ['classic'],
-                'selector' => '{{WRAPPER}} .smsalertexitintent-widget-wrapper',
-                'exclude' => ['image'],        
+                'selector' => '{{WRAPPER}} .smsalertexitintent-widget-wrapper'        
             ]
         );   
         
@@ -228,8 +227,7 @@ class SAExitIntentWidget extends Widget_Base
             Group_Control_Border::get_type(),
             [
                 'name'     => 'form_container_border',
-                'selector' => '{{WRAPPER}} .smsalertexitintent-widget-wrapper',
-            'exclude' => ['Width'],
+                'selector' => '{{WRAPPER}} .smsalertexitintent-widget-wrapper'
             ]
         );
         $this->add_control(

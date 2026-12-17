@@ -83,19 +83,7 @@ class SAMemberMouses extends FormInterface
         $status_name = $data['status_name'];
         $member_id =$data['member_id'];
         $next_payment_date_dt = $mm_user->getExpirationDate();
-    
-        global $wpdb;
-        $table_name           = $wpdb->prefix . 'smsalert_renewal_reminders';
-        $subscription_details = $wpdb->get_results(
-			$wpdb->prepare(
-				"SELECT next_payment_date, notification_sent_date
-				FROM `" . esc_sql($table_name) . "`
-				WHERE subscription_id = %d
-				AND source = %s",
-				$member_id,
-				$source
-			)
-		);
+        $subscription_details = SMSAlert_DB::getRenewalReminderById($member_id,$source);
         if ('Active' === $status_name && 'on' === $customer_notify && $next_payment_date_dt ) {
             $scheduler_data = get_option('smsalert_mm_renewal_scheduler');
             if (isset($scheduler_data['cron']) && ! empty($scheduler_data['cron']) ) {
@@ -111,37 +99,15 @@ class SAMemberMouses extends FormInterface
                     if ($sdata['frequency'] > 0 && $sdata['message'] != '' ) {
                       
                         if ($subscription_details ) {
-                      
-                            $wpdb->update(
-                                $table_name,
-                                array(
-                                'next_payment_date' => $next_payment_date,
-                                'source'     => $source,
-                                'subscription_text' => $sdata['message'],
-                                'notification_sent_date' => $notify_days_before,
-                                ),
-                                array( 'subscription_id' => $member_id )
-                            );
+                            SMSAlert_DB::updateRenewalReminder($member_id, $source, array('next_payment_date' => $next_payment_date,'source'     => $source,'subscription_text' => $sdata['message'],'notification_sent_date' => $notify_days_before));
                         } else {
-                           
-                            $wpdb->insert(
-                                $table_name,
-                                array(
-                                'subscription_id'   => $member_id,
-                                'subscription_text' => $sdata['message'],
-                                'next_payment_date' => $next_payment_date,
-                                'source'     => $source,
-                                'notification_sent_date' => $notify_days_before,
-                                )
-                            );                            
-                            
+                           SMSAlert_DB::addRenewalReminder($member_id, $source, $sdata['message'], $next_payment_date,$notify_days_before);
                         }
                     }
                 }
             }
         } else {
-            
-            $wpdb->delete($table_name, array( 'subscription_id' => $member_id ));
+            SMSAlert_DB::deleteRenewalReminder($member_id,$source);
         }
     }
 
@@ -152,25 +118,13 @@ class SAMemberMouses extends FormInterface
      */
     public function smsalertSendSms()
     { 
-        global $wpdb;
         $customer_notify      = smsalert_get_option('customer_notify', 'smsalert_mm_renewal', 'on');
         
         $source        = 'membermouse';
-    
-        $table_name           = $wpdb->prefix . 'smsalert_renewal_reminders';
         $today                = new DateTime();
         $today                = $today->format('Y-m-d');
 
-        $subscription_details = $wpdb->get_results(
-			$wpdb->prepare(
-				"SELECT *
-				FROM `" . esc_sql($table_name) . "`
-				WHERE notification_sent_date = %s
-				AND source = %s",
-				$today,
-				$source
-			)
-		);
+        $subscription_details = SMSAlert_DB::getRenewalReminder($today,$source);
 
         if ('on' === $customer_notify && $subscription_details) {
             foreach ( $subscription_details as $subscription ) {

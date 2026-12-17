@@ -114,30 +114,24 @@ class SAElementor extends FormInterface
         );
         $field = current($fields);
         $user_phone = $field['value'];
+		if (SmsAlertUtility::isBlank($user_phone)) {
+			$ajax_handler->add_error($field['id'], __('Please enter phone number.', 'sms-alert'));
+			return;
+		}
         if (! SmsAlertcURLOTP::validateCountryCode($user_phone)) {        
             return;
         }	
-        $form_id = $record->get_form_settings('id');		
-        if (isset($_REQUEST['option']) && 'smsalert_elementor_form_otp' === sanitize_text_field(wp_unslash($_REQUEST['option']))) {
-            SmsAlertUtility::initialize_transaction($this->form_session_var);
-        } else {
-			SmsAlertUtility::checkSession();
-			if(isset($_SESSION['sa_el_form_verified'.$form_id]))
-			{
-				unset($_SESSION['sa_el_form_verified'.$form_id]);
-				return;
-			}
-			else
-			{
-				$ajax_handler->add_error( $field['id'], __('Your mobile number is not verified yet. Please verify your mobile number.', 'sms-alert'));
-				return;
-			}
-        }
-		
-        if (isset($user_phone) && SmsAlertUtility::isBlank($user_phone) ) {
-            wp_send_json(SmsAlertUtility::_create_json_response(__('Please enter phone number.', 'sms-alert'), SmsAlertConstants::ERROR_JSON_TYPE));
-            exit();
-        }
+        $form_id = $record->get_form_settings('id');
+
+        $user_phone  = SmsAlertcURLOTP::checkPhoneNos($user_phone);
+        $session_key = 'sa_el_form_verified' . $form_id;
+        SmsAlertUtility::checkSession();
+
+		if (isset($_SESSION[ $session_key ]) && $_SESSION[ $session_key ] === $user_phone) {
+			unset($_SESSION[ $session_key ]);
+			return;
+		}
+        SmsAlertUtility::initialize_transaction($this->form_session_var);
         return $this->processFormFields($user_phone,array('form_id'=>$form_id));
     }
 
@@ -148,13 +142,13 @@ class SAElementor extends FormInterface
      *
      * @return bool
      */
-    public function processFormFields( $user_phone, $data )
+    public function processFormFields( $phone_num, $data )
     {
         global $smsalert_phoneLogic;
-        $phone_num = preg_replace('/[^0-9]/', '', $user_phone);
+        $phone_num = preg_replace('/[^0-9]/', '', $phone_num);
 
         if (! isset($phone_num) || ! SmsAlertUtility::validatePhoneNumber($phone_num) ) {
-            wp_send_json(SmsAlertUtility::_create_json_response(str_replace('##phone##', $getdata['user_phone'], $smsalert_phoneLogic->_get_otp_invalid_format_message()), SmsAlertConstants::ERROR_JSON_TYPE));
+            wp_send_json(SmsAlertUtility::_create_json_response(str_replace('##phone##', $phone_num, $smsalert_phoneLogic->_get_otp_invalid_format_message()), SmsAlertConstants::ERROR_JSON_TYPE));
             exit();
         }
         
@@ -214,7 +208,7 @@ class SAElementor extends FormInterface
         $_SESSION['sa_el_mobile_verified'] = true;
 		if(!empty($extra_data['form_id']))
 		{
-          $_SESSION['sa_el_form_verified'.$extra_data['form_id']] = true;
+          $_SESSION['sa_el_form_verified'.$extra_data['form_id']] = $phone_number;
 		}
         if (isset($_SESSION[ $this->form_session_var ]) ) {
             wp_send_json(SmsAlertUtility::_create_json_response(__('OTP Validated Successfully.', 'sms-alert'), 'success'));
@@ -304,6 +298,9 @@ class Elementor extends ElementorPro\Modules\Forms\Fields\Field_Base
         }
         
         parent::__construct();
+		
+		$priority = is_plugin_active('google-captcha/google-captcha.php') ? 1 : 15;
+		add_action('wp_footer', array( 'SAVerify', 'add_shortcode_popup_html' ), $priority);
 
         add_action('elementor_pro/init', [ $this, 'addCustomAction' ]);
         add_action('elementor/widget/before_render_content', [ $this, 'addShortcode' ]);    
@@ -471,7 +468,7 @@ class Elementor extends ElementorPro\Modules\Forms\Fields\Field_Base
                 }
                 $inline_script .= '});';
                 if (! wp_script_is('sainlinescript-handle-footer', 'enqueued') ) {
-                    wp_register_script('sainlinescript-handle-footer', '', [], '', true);
+                    wp_register_script('sainlinescript-handle-footer', '', [], SmsAlertConstants::SA_VERSION, true);
                     wp_enqueue_script('sainlinescript-handle-footer'); 
                 }
                 wp_add_inline_script("sainlinescript-handle-footer", $inline_script);

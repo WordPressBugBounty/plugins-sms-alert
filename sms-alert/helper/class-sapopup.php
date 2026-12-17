@@ -118,19 +118,19 @@ class SAPopup
         $widgets_manager = Elementor::instance()->widgets_manager;
         if (file_exists(plugin_dir_path(__DIR__) . 'helper/class-sapopupwidget.php')) {            
             include_once plugin_dir_path(__DIR__) . 'helper/class-sapopupwidget.php';
-            $widgets_manager->register(new SAPopupWidget());
+            $widgets_manager->register(new SMSAlertPopupWidget());
         }
         if (file_exists(plugin_dir_path(__DIR__) . 'helper/class-saexitintentwidget.php')) {      
             include_once plugin_dir_path(__DIR__) . 'helper/class-saexitintentwidget.php';
-            $widgets_manager->register(new SAExitIntentWidget());
+            $widgets_manager->register(new SMSAlertExitIntentWidget());
         } 
         if (file_exists(plugin_dir_path(__DIR__) . 'helper/class-sasharecartwidget.php')) {      
             include_once plugin_dir_path(__DIR__) . 'helper/class-sasharecartwidget.php';
-            $widgets_manager->register(new SAShareCartWidget());
+            $widgets_manager->register(new SMSAlertShareCartWidget());
         }
         if (file_exists(plugin_dir_path(__DIR__) . 'helper/class-notifymewidget.php')) {      
             include_once plugin_dir_path(__DIR__) . 'helper/class-notifymewidget.php';
-            $widgets_manager->register(new SANotifyMeWidget());
+            $widgets_manager->register(new SMSAlertNotifyMeWidget());
         }         
     }
 
@@ -144,7 +144,7 @@ class SAPopup
         if (!empty($_GET['post_name'])) {        
             switch ($_GET['post_name']) {
             case "modal_style":
-                    $otp_template_style = smsalert_get_option('otp_template_style', 'smsalert_general', 'popup-4');                
+                $otp_template_style = smsalert_get_option('otp_template_style', 'smsalert_general', 'popup-4');                
                 $post = get_page_by_path('modal_style', OBJECT, 'sms-alert');
                 if (!empty($post) ) {
                     $builder_form_id = $post->ID;
@@ -617,7 +617,7 @@ class SAPopup
                <form>
                     <label for="cart-exit-intent-mobile" id="sa_label">'.esc_attr($cvt_label).'</label>                   
                     <input type="text" id="cart-exit-intent-mobile" class="phone-valid" size="20" placeholder="'.esc_attr($cvt_placeholder).'" required="">
-                    <button type="submit" name="cart-exit-intent-submit" id="cart-exit-intent-submit" class="button" value="submit">'.esc_attr($cvt_button).'</button>'.wp_nonce_field("smsalert_wp_abcart_nonce", "smsalert_abcart_nonce", true, false).'
+                    <button type="submit" name="cart-exit-intent-submit" id="cart-exit-intent-submit" class="button" value="submit">'.esc_attr($cvt_button).'</button>
 			</form>
             </div>';
             
@@ -665,8 +665,7 @@ class SAPopup
                             <li class="savecart_li">
                                 <button class="button btn" id="sc_btn" name="sc_btn"><span class="button__text">'.esc_attr($sa_sharecart_button).'</span></button>
                             </li>
-                        </ul>
-						'.wp_nonce_field("smsalert_wp_sharecart_nonce", "smsalert_sharecart_nonce", true, false).'
+                        </ul>'.wp_nonce_field("smsalert_wp_sharecart_nonce", "smsalert_sharecart_nonce", true, false).'
 						</form>
                     <div id="sc_response"></div>
                 </div>                

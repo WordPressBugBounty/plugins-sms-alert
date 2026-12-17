@@ -32,20 +32,15 @@ require_once WP_PLUGIN_DIR . '/easy-digital-downloads/includes/payments/class-ed
  */
 class SmsAlertEdd
 {
+	private $submitted_phone = '';
     /**
      * Construct function.
      */
     public function __construct()
     {
-        //add_filter( 'smsalertDefaultSettings', __CLASS__ . '::add_default_setting', 1 );
-        add_action('edd_purchase_form_user_info', __CLASS__ . '::smsalertEddDisplayCheckoutFields');
-        add_action('edd_checkout_error_checks', __CLASS__ . '::smsalertEddValidateCheckoutFields', 10, 2);
-        add_filter('edd_purchase_form_required_fields', __CLASS__ . '::smsalertEddRequiredCheckoutFields');
-        add_filter('edd_payment_meta', __CLASS__ . '::smsalertEddStoreCustomFields');
-        add_action('edd_payment_personal_details_list', __CLASS__ . '::smsalertEddViewOrderDetails', 10, 2);
-        add_action('edd_add_email_tags', __CLASS__ . '::smsalertEddAddPhoneTag');
+        add_action('edd_checkout_error_checks', array($this, 'smsalertEddValidateCheckoutFields' ), 10, 2);
         add_filter('edd_update_payment_status', __CLASS__ . '::triggerAfterUpdateEddStatus');
-        //add_action( 'sa_addTabs', array( $this, 'addTabs' ), 10 );
+    
         add_action('edd_complete_purchase', __CLASS__ . '::triggerAfterUpdateEddStatus');
         
         add_filter('edd_settings_tabs', array($this, 'addAdminTab' ), 10, 1);
@@ -53,7 +48,27 @@ class SmsAlertEdd
         add_filter('edd_settings_sections', array($this, 'addSections' ), 10, 1);        
         add_action('edd_settings_tab_bottom_smsalert_customer_notification', array($this, 'getCustomerTemplate' ), 10);
         add_action('edd_settings_tab_bottom_smsalert_admin_notification', array($this, 'getAdminTemplate' ), 10);
+		 add_filter('sa_get_user_phone_no', array( $this, 'saUpdateBillingPhone' ), 10, 2);
     }
+	
+	/**
+     * Update user phone number after registration.
+     *
+     * @param array $billing_phone billing_phone.
+     * @param int   $user_id       user id.
+     *
+     * @return void
+     */
+   public function saUpdateBillingPhone( $billing_phone, $user_id )
+	{
+		if ( ! empty( $billing_phone ) ) {
+			return SmsAlertcURLOTP::checkPhoneNos( $billing_phone );
+		}
+		if ( '' !== $this->submitted_phone ) {
+			return SmsAlertcURLOTP::checkPhoneNos( $this->submitted_phone );
+		}
+		return $billing_phone;
+	}
     
     /**
      * Get customer templates.
@@ -201,46 +216,6 @@ class SmsAlertEdd
     }
 
     /**
-     * Edd plugins add phone number.
-     *
-     * @return void
-     */
-    public static function smsalertEddDisplayCheckoutFields()
-    {
-
-        if (is_user_logged_in() ) {
-            $current_user = wp_get_current_user();
-        }
-        $billing_phone = is_user_logged_in() ? $current_user->billing_phone : '';
-        ?>
-        <p id="edd-phone-wrap">
-            <label class="edd-label" for="edd-phone">Phone Number</label>
-            <span class="edd-description">
-                Enter your phone number so we can get in touch with you.
-            </span>
-            <input class="edd-input" type="text" name="billing_phone" id="edd-phone" placeholder="Phone Number" value="<?php echo esc_attr($billing_phone); ?>" />
-        </p>
-        <?php
-    }
-
-    /**
-     * Make phone number required.
-     * Add more required fields here if you need to.
-     *
-     * @param array $required_fields required_fields.
-     *
-     * @return array
-     */
-    public static function smsalertEddRequiredCheckoutFields( $required_fields )
-    {
-        $required_fields['billing_phone'] = array(
-        'error_id'      => 'invalid_phone',
-        'error_message' => 'Please enter a valid Phone number',
-        );
-        return $required_fields;
-    }
-
-    /**
      * Set error if phone number field is empty.
      * You can do additional error checking here if required.
      *
@@ -249,58 +224,11 @@ class SmsAlertEdd
      *
      * @return void
      */
-    public static function smsalertEddValidateCheckoutFields( $valid_data, $data )
+    public function smsalertEddValidateCheckoutFields( $valid_data, $data )
     {
-        if (empty($data['billing_phone']) ) {
-            edd_set_error('invalid_phone', 'Please enter your phone number.');
+        if (!empty($data['card_phone']) ) {
+            $this->submitted_phone = $data['card_phone'];
         }
-    }
-
-    /**
-     * Store the custom field data into EDD's payment meta.
-     *
-     * @param array $payment_meta payment_meta.
-     *
-     * @return array
-     */
-    public static function smsalertEddStoreCustomFields( $payment_meta )
-    {
-
-        if (did_action('edd_purchase') ) {
-            $payment_meta['phone'] = isset($_POST['billing_phone']) ? sanitize_text_field(wp_unslash($_POST['billing_phone'])) : '';
-        }
-        return $payment_meta;
-    }
-
-    /**
-     * Add the phone number to the "View Order Details" page.
-     *
-     * @param array $payment_meta payment_meta.
-     * @param array $user_info    user_info.
-     *
-     * @return void
-     */
-    public static function smsalertEddViewOrderDetails( $payment_meta, $user_info )
-    {
-        $phone = isset($payment_meta['phone']) ? $payment_meta['phone'] : 'none';
-        ?>
-        <div class="column-container">
-            <div class="column">
-                <strong>Phone: </strong>
-        <?php echo esc_attr($phone); ?>
-            </div>
-        </div>
-        <?php
-    }
-
-    /**
-     * Add a {phone} tag for use in either the purchase receipt email or admin notification emails.
-     *
-     * @return void
-     */
-    public static function smsalertEddAddPhoneTag()
-    {
-        edd_add_email_tag('phone', 'Customer\'s phone number', 'smsalertEddTagPhone');
     }
 
     /**
@@ -392,7 +320,6 @@ class SmsAlertEdd
     {
         $payments   = new EDD_Payment($payment_id);
         $status     = edd_get_payment_status($payment_id, true);
-        
         $admin_send = smsalert_get_option('edd_admin_notification_' . $status, 'edd_settings');
         $cst_send   = smsalert_get_option('edd_order_status_' . $status, 'edd_settings');
 
@@ -400,11 +327,11 @@ class SmsAlertEdd
             $content = smsalert_get_option('edd_sms_body_' . $status, 'edd_settings');
             
             $content = self::pharseSmsBody($content, $payment_id);
-            $meta    = $payments->get_meta();
+            $phone = edd_get_order_meta( $payment_id, '_edd_phone', true );
 
-            if (array_key_exists('phone', $meta) && '' !== $meta['phone'] ) {
+            if ('' !== $phone ) {
                 $edd_data             = array();
-                $edd_data['number']   = $meta['phone'];
+                $edd_data['number']   =  SmsAlertcURLOTP::checkPhoneNos( $phone );
                 $edd_data['sms_body'] = $content;
                 SmsAlertcURLOTP::sendsms($edd_data);
             }

@@ -146,10 +146,10 @@ class WPLogin extends FormInterface
             $this->handleLoginWithOtp();
             break;
         case 'smsalert_ajax_login_popup':
-            $this->handleLoginPopup();
+            $this->handleLoginPopup($_REQUEST);
             break;
         case 'smsalert_verify_login_with_otp':
-            $this->processLoginWithOtp();
+            $this->processLoginWithOtp($_REQUEST);
             break;
         }
     }
@@ -159,10 +159,10 @@ class WPLogin extends FormInterface
      *
      * @return object
      */
-    public function handleLoginPopup()
+    public function handleLoginPopup($datas)
     {
-        $username = ! empty($_REQUEST['username']) ? sanitize_text_field(wp_unslash($_REQUEST['username'])) : '';
-        $password = ! empty($_REQUEST['password']) ? sanitize_text_field(wp_unslash($_REQUEST['password'])) : '';
+        $username = ! empty($datas['username']) ? sanitize_text_field(wp_unslash($datas['username'])) : '';
+        $password = ! empty($datas['password']) ? sanitize_text_field(wp_unslash($datas['password'])) : '';
 
         // check user with username and password.
         $user = $this->getUserIfUsernameIsPhoneNumber(null, $username, $password, $this->phone_number_key);
@@ -231,7 +231,7 @@ class WPLogin extends FormInterface
 			{
 				wp_send_json(SmsAlertUtility::_create_json_response(__('Multiple accounts are associated with this mobile number. Please contact the site administrator.', 'sms-alert'), 'error'));
 			}
-			$user_id = ( ! empty($results) ) ? $results[0]->user_id : 0;
+			$user_id = ( ! empty($results) ) ? $results[0] : 0;
 			$user_info = get_userdata($user_id);
             $user_login = ( $user_info ) ? $user_info->data->user_login : '';
             $user = get_user_by('login', $user_login);
@@ -504,12 +504,12 @@ class WPLogin extends FormInterface
      *
      * @return void
      */
-    public function processLoginWithOtp()
+    public function processLoginWithOtp($datas)
     {
         SmsAlertUtility::checkSession();
         $login_with_otp_enabled = ( smsalert_get_option('login_with_otp', 'smsalert_general') === 'on' ) ? true : false;
         $login_with_admin_otp_enabled = ( smsalert_get_option('login_with_admin_otp', 'smsalert_general') === 'on' ) ? true : false;
-		$phone_number = ! empty($_REQUEST['username']) ? sanitize_text_field(wp_unslash($_REQUEST['username'])) : '';
+		$phone_number = ! empty($datas['username']) ? sanitize_text_field(wp_unslash($datas['username'])) : '';
 		$phone_number  = SmsAlertcURLOTP::checkPhoneNos($phone_number);
 		
 		if ($phone_number === false || empty($_SESSION['sa_login_user_id'])) {
@@ -524,8 +524,8 @@ class WPLogin extends FormInterface
 				$this->unsetOTPSessionVariables();
 				return;
 			}			
-            if (! empty($_POST['redirect']) ) {
-                $redirect = wp_sanitize_redirect(wp_unslash($_POST['redirect']));
+            if (! empty($datas['redirect']) ) {
+                $redirect = wp_sanitize_redirect(wp_unslash($datas['redirect']));
             } elseif ( function_exists('wc_get_raw_referer') ) {
                 $redirect = wc_get_raw_referer();
             }
@@ -573,15 +573,16 @@ class WPLogin extends FormInterface
             update_user_meta($user->data->ID, $this->phone_number_key, sanitize_text_field(wp_unslash($_POST['sa_phone_number'])));
             $this->unsetOTPSessionVariables();
         }
-        if (isset($_SESSION['login_otp_success']) ) {
-            unset($_SESSION['login_otp_success']);
+        static $sa_otp_ok_this_request = false;
+        if ( isset($_SESSION['login_otp_success']) ) {
+            unset($_SESSION['login_otp_success']); 
+            $sa_otp_ok_this_request = true;         
+        }
+        if ( $sa_otp_ok_this_request ) {
             return $user;
         }
         if (isset($_SESSION['sa_login_mobile_verified']) ) {
             unset($_SESSION['sa_login_mobile_verified']);
-            return $user;
-        }
-        if (!empty($_REQUEST['log']) && !empty($_REQUEST['piereg_login_form_nonce'])) {
             return $user;
         }
         $user = $this->getUserIfUsernameIsPhoneNumber($user, $username, $password, $this->phone_number_key);
@@ -603,7 +604,11 @@ class WPLogin extends FormInterface
         if (( smsalert_get_option('buyer_login_otp', 'smsalert_general') === 'off' && smsalert_get_option('login_with_otp', 'smsalert_general') === 'on' ) ) {
             return $user;
         }
-       
+        static $sa_otp_started = false;
+        if ( $sa_otp_started ) {
+            return $user;
+        }
+        $sa_otp_started = true; 
         $this->askPhoneAndStartVerification($user, $this->phone_number_key, $username, $phone_number);
         $this->fetchPhoneAndStartVerification($user, $this->phone_number_key, $username, $password, $phone_number);
         return $user;
@@ -629,7 +634,7 @@ class WPLogin extends FormInterface
 		{
 			wp_send_json(SmsAlertUtility::_create_json_response(__('Multiple accounts are associated with this mobile number. Please contact the site administrator.', 'sms-alert'), 'error'));
 		}
-		$user_id = ( ! empty($results) ) ? $results[0]->user_id : 0;
+		$user_id = ( ! empty($results) ) ? $results[0] : 0;
 		$user_info = get_userdata($user_id);
         $username  = is_object($user_info) ? $user_info->data->user_login : $username; // added on 20-05-2019.
         return wp_authenticate_username_password(null, $username, $password);
@@ -645,25 +650,16 @@ class WPLogin extends FormInterface
      */
     public static function getUserFromPhoneNumber( $username, $key )
     {
-        global $wpdb;
-
         $wcc_ph     = SmsAlertcURLOTP::checkPhoneNos($username);
         $wocc_ph    = SmsAlertcURLOTP::checkPhoneNos($username, false);
         $wth_pls_ph = '+' . $wcc_ph;
 
-        $results = $wpdb->get_results(
-			$wpdb->prepare(
-				"SELECT `user_id`
-				 FROM `{$wpdb->base_prefix}usermeta`
-				 WHERE `meta_key` = %s
-				 AND `meta_value` IN (%s, %s, %s)",
-				$key,
-				$wcc_ph,
-				$wocc_ph,
-				$wth_pls_ph
-			)
-		);
-        return $results;
+        return get_users( array(
+			'meta_key'     => $key,
+			'meta_value'   => array( $wcc_ph, $wocc_ph, $wth_pls_ph ),
+			'meta_compare' => 'IN',
+			'fields'       => 'ID',
+		) );
     }
 
     /**
@@ -757,7 +753,7 @@ class WPLogin extends FormInterface
         if (!empty($_SESSION['phone_number_mo']) && strcmp(sanitize_text_field($_SESSION['phone_number_mo']), $data['billing_phone']) && isset($data['billing_phone']) ) {
             wp_send_json(SmsAlertUtility::_create_json_response(__('The phone number OTP was sent to and the phone number in contact submission do not match.', 'sms-alert'), 'error'));
         } else {
-            do_action('smsalert_validate_otp', 'phone');
+            do_action('smsalert_validate_otp', $data);
         }
     }
 

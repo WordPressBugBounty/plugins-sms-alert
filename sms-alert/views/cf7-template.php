@@ -220,7 +220,7 @@ if(number.length > 0){
     tagInput1.addData(number);
 }';
 if (! wp_script_is('sainlinescript-handle-footer', 'enqueued') ) {
-	wp_register_script('sainlinescript-handle-footer', '', [], '', true);
+	wp_register_script('sainlinescript-handle-footer', '', [], SmsAlertConstants::SA_VERSION, true);
 	wp_enqueue_script('sainlinescript-handle-footer');
 }        
 wp_add_inline_script("sainlinescript-handle-footer", $smsalert_inline_script); 

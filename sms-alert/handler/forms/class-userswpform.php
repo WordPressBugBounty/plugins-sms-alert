@@ -50,6 +50,13 @@ class UsersWpForm extends FormInterface
      * @var $popup_enabled If OTP in popup is enabled or not
      */
     private $popup_enabled;
+	
+	/**
+     * Woocommerce submitted phone
+     *
+     * @var $submitted_phone submitted_phone
+     */
+    private $submitted_phone = '';
 
     /**
      * Handle OTP form
@@ -61,12 +68,30 @@ class UsersWpForm extends FormInterface
         $this->popup_enabled = ( 'on' === smsalert_get_option('otp_in_popup', 'smsalert_general', 'on') ) ? true : false;
         $buyer_signup_otp = smsalert_get_option('buyer_signup_otp', 'smsalert_general');
         if ('on' === $buyer_signup_otp ) {
-            if (isset($_REQUEST['register']) ) {
-                add_filter('uwp_validate_result', array( $this, 'uwpSiteRegistrationErrors' ), 10, 3);
-            }
+            add_filter('uwp_validate_result', array( $this, 'uwpSiteRegistrationErrors' ), 10, 3);
             add_action('uwp_template_fields', array( $this, 'addPhoneField' ), 10, 2);
         }
-        add_action('uwp_template_after', array( $this, 'smsalertDisplayLoginWithOtp' ), 10, 1);    
+        add_action('uwp_template_after', array( $this, 'smsalertDisplayLoginWithOtp' ), 10, 1);  
+        add_filter('sa_get_user_phone_no', array( $this, 'saUpdateBillingPhone' ), 10, 2);		
+    }
+	
+	/**
+     * Update billing phone after registration.
+     *
+     * @param string $billing_phone billing phone
+     * @param int    $user_id       user id
+     *
+     * @return void
+     */
+    public function saUpdateBillingPhone( $billing_phone, $user_id)
+    {
+        if ( ! empty( $billing_phone ) ) {
+			return SmsAlertcURLOTP::checkPhoneNos( $billing_phone );
+		}
+		if ( '' !== $this->submitted_phone ) {
+			return SmsAlertcURLOTP::checkPhoneNos( $this->submitted_phone );
+		}
+		return $billing_phone;
     }
 
     /**
@@ -84,6 +109,7 @@ class UsersWpForm extends FormInterface
     {
         SmsAlertUtility::checkSession();
         $user_phone = ( ! empty($data['billing_phone']) ) ? $data['billing_phone'] : '';
+		$this->submitted_phone = $user_phone;
         if (! SmsAlertcURLOTP::validateCountryCode($user_phone)) {        
             return $errors;
         }
@@ -115,7 +141,7 @@ class UsersWpForm extends FormInterface
             return new WP_Error('registration-error-invalid-phone', __('Please enter phone number.', 'sms-alert'));
         }
 
-        return $this->processFormFields($username, $email, $errors, $password);
+        return $this->processFormFields($username, $email, $errors, $password, $user_phone);
     }
 
     /**
@@ -128,14 +154,10 @@ class UsersWpForm extends FormInterface
      *
      * @return void
      */
-    public function processFormFields( $username, $email, $errors, $password )
+    public function processFormFields( $username, $email, $errors, $password, $phone_num )
     {
-		if (!empty($_POST['uwp_register_nonce']) && ! wp_verify_nonce( sanitize_text_field(wp_unslash($_POST['uwp_register_nonce'])), 'uwp-register-nonce' ) ) {
-			return $errors;
-		}
-        global $smsalert_phoneLogic;
-        $phone_no  = ( ! empty($_POST['billing_phone']) ) ? sanitize_text_field(wp_unslash($_POST['billing_phone'])) : '';
-        $phone_num = preg_replace('/[^0-9]/', '', $phone_no);
+		global $smsalert_phoneLogic;
+        $phone_num = preg_replace('/[^0-9]/', '', $phone_num);
 
         if (! isset($phone_num) || ! SmsAlertUtility::validatePhoneNumber($phone_num) ) {
             return new WP_Error('billing_phone_error', str_replace('##phone##', $phone_num, $smsalert_phoneLogic->_get_otp_invalid_format_message()));
@@ -274,7 +296,7 @@ class UsersWpForm extends FormInterface
         }
         $inline_script .= '});';
         if (! wp_script_is('sainlinescript-handle-footer', 'enqueued') ) {
-            wp_register_script('sainlinescript-handle-footer', '', [], '', true);
+            wp_register_script('sainlinescript-handle-footer', '', [], SmsAlertConstants::SA_VERSION, true);
             wp_enqueue_script('sainlinescript-handle-footer');
         }        
         wp_add_inline_script("sainlinescript-handle-footer", $inline_script);        
@@ -312,13 +334,13 @@ class UsersWpForm extends FormInterface
         jQuery(".uwp-auth-modal").removeAttr("tabindex");
             if (jQuery(".modal.smsalertModal").length==0 && jQuery(".uwp-auth-modal").hasClass("show"))    
             {            
-            var popup = \''.str_replace(array("\n","\r","\r\n"), "", (get_smsalert_template("template/otp-popup.php", array(), true))).'\';
+            var popup = \''.str_replace(array("\n","\r","\r\n"), "", (smsalert_get_template("template/otp-popup.php", array(), true))).'\';
             jQuery("body").append(popup);
             } 
 		});			
         ';        
         if (! wp_script_is('sainlinescript-handle-footer', 'enqueued') ) {
-               wp_register_script('sainlinescript-handle-footer', '', [], '', true);
+               wp_register_script('sainlinescript-handle-footer', '', [], SmsAlertConstants::SA_VERSION, true);
                wp_enqueue_script('sainlinescript-handle-footer');
         }        
         wp_add_inline_script("sainlinescript-handle-footer", $otp_modal);    

@@ -101,19 +101,17 @@ class SAUpgrade
         if ($db_version <= '3.5.3' && !SmsAlertUtility::isPlayground()) 
 		{
 			global $wpdb;
-			$reminder_table_name = $wpdb->prefix . 'smsalert_booking_reminder';
-			$columns = $wpdb->get_col("SHOW COLUMNS FROM `" . esc_sql($reminder_table_name) . "`", 0);
-			if (!in_array('source', $columns, true)) {
-				$wpdb->query(
-					"ALTER TABLE `" . esc_sql($reminder_table_name) . "`
-					ADD source varchar(50) NOT NULL DEFAULT 'woocommerce-bookings'"
-				);
-			}
-			if (!in_array('msg_sent', $columns, true)) {
-				$wpdb->query(
-					"ALTER TABLE `" . esc_sql($reminder_table_name) . "`
-					ADD msg_sent TINYINT NOT NULL DEFAULT 0"
-				);
+			$table = $wpdb->prefix . 'smsalert_booking_reminder';
+
+			require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+
+			$new_columns = array(
+				'source'   => "varchar(50) NOT NULL DEFAULT 'woocommerce-bookings'",
+				'msg_sent' => 'TINYINT NOT NULL DEFAULT 0',
+			);
+
+			foreach ( $new_columns as $column => $definition ) {
+				maybe_add_column( $table, $column, "ALTER TABLE `$table` ADD `$column` $definition" );
 			}
 		}
 		$senderid = smsalert_get_option('smsalert_api', 'smsalert_gateway');

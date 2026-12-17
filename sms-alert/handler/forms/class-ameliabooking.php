@@ -86,42 +86,16 @@ class SAameliabooking extends FormInterface
         $booking_id         = $reservation['id'];
         $booking_start      = $reservation['bookingStart'];
         $customerNotify     = smsalert_get_option('customer_notify', 'smsalert_alb_general', 'on');
-        global $wpdb;
-        $tableName       = $wpdb->prefix.'smsalert_booking_reminder';
-        $source          = 'amelia-booking';
-        $booking_details = $wpdb->get_results(
-			$wpdb->prepare(
-				"SELECT *
-				FROM `" . esc_sql($tableName) . "`
-				WHERE booking_id = %d
-				AND source = %s",
-				$booking_id,
-				$source
-			)
-		);
+		$source = 'amelia-booking';
+		$booking_details = SMSAlert_DB::getBookingReminderById($booking_id,$source);
         if ($bookingStatus === 'approved' && $customerNotify === 'on') {
             if ($booking_details) {
-                $wpdb->update(
-                    $tableName,
-                    [
-                        'start_date' => $booking_start,
-                        'phone'      => $buyer_mob,
-                    ],
-                    ['booking_id' => $booking_id]
-                );
+				SMSAlert_DB::updateBookingReminder($booking_id,$source,['start_date' => $booking_start,'phone'      => $buyer_mob]);
             } else {
-                $wpdb->insert(
-                    $tableName,
-                    [
-                        'booking_id' => $booking_id,
-                        'phone'      => $buyer_mob,
-                        'source'     => $source,
-                        'start_date' => $booking_start,
-                    ]
-                );
+				SMSAlert_DB::addBookingReminder($booking_id,$source,$booking_start,$buyer_mob);
             }//end if
         } else {
-            $wpdb->delete($tableName, ['booking_id' => $booking_id]);
+			SMSAlert_DB::deleteBookingReminder($booking_id,$source);
         }//end if
 
     }//end setBookingReminder()
@@ -139,8 +113,6 @@ class SAameliabooking extends FormInterface
 
         global $wpdb;
         $cronFrequency = BOOKING_REMINDER_CRON_INTERVAL;
-        // pick data from previous CART_CRON_INTERVAL min
-        $tableName     = $wpdb->prefix.'smsalert_booking_reminder';
         
         $source        = 'amelia-booking';
         $schedulerData = get_option('smsalert_alb_reminder_scheduler');
@@ -154,19 +126,7 @@ class SAameliabooking extends FormInterface
 			$todate = (new DateTimeImmutable($fromdate, wp_timezone()))
 				->modify('+' . $cronFrequency . ' minutes')
 				->format('Y-m-d H:i:s');
-            $rowsToPhone = $wpdb->get_results(
-				$wpdb->prepare(
-					"SELECT *
-					FROM `" . esc_sql($tableName) . "`
-					WHERE start_date > %s
-					AND start_date <= %s
-					AND source = %s",
-					$fromdate,
-					$todate,
-					$source
-				),
-				ARRAY_A
-			);
+            $rowsToPhone = SMSAlert_DB::getBookingReminder($fromdate,$todate,$source);
             if ($rowsToPhone) {    
 
                 // If we have new rows in the database
@@ -198,14 +158,7 @@ class SAameliabooking extends FormInterface
                         foreach ($rowsToPhone as $data) {
                             $lastMsgCount = $data['msg_sent'];
                             $totalMsgSent = ($lastMsgCount + 1);
-                            $wpdb->update(
-                                $tableName,
-                                ['msg_sent' => $totalMsgSent],
-                                [
-                                    'booking_id' => $data['booking_id'],
-                                    'source'     => $source,
-                                ]
-                            );
+                            SMSAlert_DB::updateBookingReminder($data['booking_id'],$source,['msg_sent' => $totalMsgSent]);
                         }
                     }
                 }//end if
@@ -528,6 +481,7 @@ class SAameliabooking extends FormInterface
      */
     public function parseSmsReminder($reservation, $content=null)
     {
+		global $wpdb;
         foreach ($reservation as $booking) {
             $info            = json_decode($booking->info);
             $firstName       = $info->firstName;

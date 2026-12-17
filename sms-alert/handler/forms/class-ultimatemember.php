@@ -1,6 +1,6 @@
 <?php
 /**
- * This file handles wpmember form authentication via sms notification
+ * This file handles ultimate member form authentication via sms notification
  *
  * PHP version 5
  *
@@ -75,7 +75,6 @@ class UltimateMemberRegistrationForm extends FormInterface
      */
     public function handleForm()
     {
-        add_filter('sa_get_user_phone_no', array( $this, 'saUpdateBillingPhone' ), 10, 2);
         add_action('um_submit_form_errors_hook_', array( $this, 'smsalertUmRegistrationValidation' ), 10);
 
         if (smsalert_get_option('reset_password', 'smsalert_general') === 'on' ) {
@@ -84,15 +83,6 @@ class UltimateMemberRegistrationForm extends FormInterface
         add_action('um_after_form', array( $this, 'umFormAddShortcode' ), 10, 1);
         
         add_action('um_after_form_fields', array( $this, 'addCountryCode' ), 10, 1);
-        SmsAlertUtility::checkSession(); 
-        if (! empty($_REQUEST['option']) && (sanitize_text_field(wp_unslash($_REQUEST['option'])) === 'smsalert-um-reset-pwd-action') && isset($_SESSION[ $this->form_session_var2 ]) && strcasecmp(sanitize_text_field($_SESSION[ $this->form_session_var2 ]), 'validated') === 0 ) {
-            $this->handleSmsalertChangedPwd($_POST);
-            wp_enqueue_style('wpv_sa_common_style', SA_MOV_CSS_URL, array(), SmsAlertConstants::SA_VERSION, false);
-        }
-
-        if (! empty($_REQUEST['sa_um_reset_pwd']) ) {
-            add_filter('um_before_form_is_loaded', array( $this, 'myBeforeForm' ), 10, 1);
-        }
         add_filter('smsalertDefaultSettings', __CLASS__ . '::add_default_setting', 1);
         add_action('um_after_user_status_is_changed', array( $this, 'sendSmsStatusChanged' ), 10, 2);
         add_action('sa_addTabs', array( $this, 'addTabs' ), 100);
@@ -217,23 +207,6 @@ class UltimateMemberRegistrationForm extends FormInterface
             do_action('smsalert_send_sms', $phone, $sms_body);
         }
     }
-
-    
-    /**
-     * Update billing phone after registration.
-     *
-     * @param int $billing_phone billing phone.
-     * @param int $user_id       user id.   
-     *
-     * @return void
-     */
-    public function saUpdateBillingPhone( $billing_phone, $user_id )
-    {
-        if (isset($_POST['form_id']) && isset($_POST['_wpnonce']) && isset($_POST['billing_phone-'.$_POST['form_id']]) && wp_verify_nonce( sanitize_text_field(wp_unslash($_POST['_wpnonce'])), 'um_register_form' . sanitize_text_field(wp_unslash($_POST['form_id'])) )) {
-            return ( ! empty($billing_phone) ) ? $billing_phone : (!empty($_POST['form_id']) && !empty($_POST['billing_phone-'.$_POST['form_id']])?sanitize_text_field(wp_unslash($_POST['billing_phone-'.$_POST['form_id']])):'');
-        }
-        return $billing_phone;
-    }
     
     /**
      * Add Country flag to UM form when country code enabled.
@@ -254,76 +227,11 @@ class UltimateMemberRegistrationForm extends FormInterface
 			});
 			'; 
             if (! wp_script_is('sainlinescript-handle-footer', 'enqueued') ) {
-                wp_register_script('sainlinescript-handle-footer', '', [], '', true);
+                wp_register_script('sainlinescript-handle-footer', '', [], SmsAlertConstants::SA_VERSION, true);
                 wp_enqueue_script('sainlinescript-handle-footer');
             }        
             wp_add_inline_script("sainlinescript-handle-footer", $inline_script);            
         }
-    }
-
-    /**
-     * Handle submission of posted data
-     *
-     * @param array $post_data posted by user.
-     *
-     * @return void
-     */
-    public function handleSmsalertChangedPwd( $post_data )
-    {
-        SmsAlertUtility::checkSession();
-        $error            = '';
-        $new_password     = ! empty($post_data['smsalert_user_newpwd']) ? $post_data['smsalert_user_newpwd'] : '';
-        $confirm_password = ! empty($post_data['smsalert_user_cnfpwd']) ? $post_data['smsalert_user_cnfpwd'] : '';
-
-        if (empty($new_password) ) {
-            $error = __('Please enter your password.', 'sms-alert');
-        }
-        if ($new_password !== $confirm_password ) {
-            $error = __('Passwords do not match.', 'sms-alert');
-        }
-        if (! empty($error) ) {
-            smsalertAskForResetPassword((!empty($_SESSION['user_login'])?sanitize_text_field($_SESSION['user_login']):''), (!empty($_SESSION['phone_number_mo'])?sanitize_text_field($_SESSION['phone_number_mo']):''), $error, 'phone', false);
-        }
-		if (empty($_SESSION['sa_um_user_id'])) {
-			return;
-		}
-		
-		$user    = get_user_by('ID', sanitize_text_field($_SESSION['sa_um_user_id']));
-		if (! $user ) {
-			$this->unsetOTPSessionVariables();
-			return;
-		}
-
-		$verified_phone = isset($_SESSION['sa_um_mobile'])
-			? SmsAlertcURLOTP::checkPhoneNos(sanitize_text_field($_SESSION['sa_um_mobile']))
-			: '';
-
-		
-        $account_phone = get_user_meta(
-			$user->ID,
-			$this->phone_number_key,
-			true
-		);
-		$account_phone = SmsAlertcURLOTP::checkPhoneNos($account_phone);
-
-		if (empty($verified_phone) || empty($account_phone) || $verified_phone !== $account_phone) {
-			$this->unsetOTPSessionVariables();
-
-			smsalertAskForResetPassword(
-				isset($_SESSION['user_login'])
-			?sanitize_text_field($_SESSION['user_login']):'',
-				isset($_SESSION['phone_number_mo'])
-			?sanitize_text_field($_SESSION['phone_number_mo']):'',
-				__('Phone number verification failed. Please try again.', 'sms-alert'),
-				'phone',
-				false
-			);
-			return;
-		}
-		$this->unsetOTPSessionVariables();
-        reset_password($user, $new_password);
-		wp_safe_redirect(add_query_arg('sa_um_reset_pwd', true, um_get_core_page('password-reset')));
-        exit;
     }
 
     /**
@@ -349,18 +257,6 @@ class UltimateMemberRegistrationForm extends FormInterface
                 echo do_shortcode('[sa_verify phone_selector="#billing_phone-' . esc_attr($args['form_id']) . '" submit_selector=".um-register #um-submit-btn"]');
             }
         }
-    }
-
-    /**
-     * Show Success message before form.
-     *
-     * @param object $args posted data from form.
-     *
-     * @return void
-     */
-    public function myBeforeForm( $args )
-    {
-       echo '<p class="um-notice success"><i class="um-icon-ios-close-empty" onclick="jQuery(this).parent().fadeOut();"></i>' . esc_html__('Password Changed Successfully.', 'sms-alert') . '</p>';
     }
 
     /**
@@ -531,9 +427,11 @@ class UltimateMemberRegistrationForm extends FormInterface
             wp_send_json(SmsAlertUtility::_create_json_response(__('OTP Validated Successfully.', 'sms-alert'), 'success'));
         }
 
-        if (isset($_SESSION[ $this->form_session_var2 ]) ) {
+        if (isset($_SESSION[ $this->form_session_var2 ]) && isset($_SESSION['sa_um_user_id']) ) {
 			$_SESSION[ $this->form_session_var2 ] = 'validated';
-            smsalertAskForResetPassword((isset($_SESSION['user_login'])?sanitize_text_field($_SESSION['user_login']):''), (isset($_SESSION['phone_number_mo'])?sanitize_text_field($_SESSION['phone_number_mo']):''), __('Please change Your password', 'sms-alert'), 'phone', false, 'smsalert-um-reset-pwd-action');
+			$reset_link = UM()->password()->reset_url( sanitize_text_field($_SESSION['sa_um_user_id']) );
+			wp_safe_redirect($reset_link);
+			exit();
         } 
     }
 

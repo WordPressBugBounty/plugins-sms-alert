@@ -52,10 +52,12 @@ class EverestForm extends FormInterface
             'everest_forms_builder_settings_section', array( $this,
             'saEverestformBuilderSettingsSections'), 10, 2
         );
-        add_action(
-            'everest_forms_builder_content_settings', array( $this,
-            'saEverestformFormSettingsPanelContent' ), 10
-        );        
+		add_action(
+			'everest_forms_settings_panel_content',
+			array( $this, 'saEverestformFormSettingsPanelContent' ),
+			10,
+			1
+		);		
         add_action(
             'everest_forms_process_complete', array( 
             $this, 'saSendSmsOnSubmission' ), 10, 4
@@ -85,8 +87,7 @@ class EverestForm extends FormInterface
             ['smsalert']['visitor_phone']
         )? $form_data['settings']
         ['smsalert']['visitor_phone']:''; 
-        $otp_enable = $form_data['settings']
-        ['smsalert']['otp_enable'];
+        $otp_enable = !empty($form_data['settings']['smsalert']['otp_enable']);
         if (!empty($otp_enable) && !empty($phone_field)) {                
             $phone_fields = '';
             foreach ($form_field as $field) {                                    
@@ -102,25 +103,7 @@ class EverestForm extends FormInterface
                 .$field_id .'" submit_selector= ".evf-submit" ]'
             );
         }            
-    }    
-    
-    /**
-     * Get form data
-     *
-     * @return array form data.
-     */
-    public function form_data()
-    {
-        $form_data = array();
-        if (! empty($_GET['form_id']) ) {
-            $form_data = evf()->form->get(
-                absint(
-                    $_GET['form_id']
-                ), array( 'content_only' => true )
-            );    
-        }
-        return $form_data;
-    }
+    } 
 
     /**
      * Add Tab smsalert setting in evrestform builder section
@@ -143,9 +126,9 @@ class EverestForm extends FormInterface
      *
      * @return void
      */
-    public function saEverestformFormSettingsPanelContent()
-    {
-        $form_data = $this->form_data();    
+    public function saEverestformFormSettingsPanelContent($builder)
+    { 
+		$form_data = $builder->form_data;		
         $settings = isset($form_data['settings']) ? 
         $form_data['settings'] : array();        
         echo '<div class="evf-content-section evf-content-smsalert-settings">';

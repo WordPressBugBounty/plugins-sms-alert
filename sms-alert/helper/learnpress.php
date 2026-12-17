@@ -424,7 +424,11 @@ class SmsAlertLearnPress
      */
     public static function smsalertLpSavedBillingPhone( $order_id, $data )
     {
-        $billing_phone = ! empty($_POST['billing_phone']) ? sanitize_text_field(wp_unslash($_POST['billing_phone'])) : '';
+		$billing_phone = '';
+		if ( class_exists( 'LP_Request' ) ) 
+		{ 
+		$billing_phone = LP_Request::get_param( 'billing_phone', '' ); 
+		}
         if ('' !== $billing_phone ) {
             update_post_meta($order_id, '_billing_phone', $billing_phone);
         }

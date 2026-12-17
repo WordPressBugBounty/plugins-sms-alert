@@ -39,14 +39,61 @@ class Sa_Return_Warranty
      */
     public function __construct()
     {
-
         add_filter('smsalertDefaultSettings', __CLASS__ . '::add_default_setting', 1);
-        add_action('wc_warranty_settings_tabs', __CLASS__ . '::smsalertWarrantyTab');
-        add_action('wc_warranty_settings_panels', __CLASS__ . '::smsalertWarrantySettingsPanels');
-        add_action('admin_post_wc_warranty_settings_update', array( $this, 'updateWcWarrantySettings' ), 5);
-        add_action('wc_warranty_status_updated', array( $this, 'onRmaStatusUpdate' ), 10, 3);
-        add_action('wc_warranty_created', array( $this, 'onNewRmaRequest' ), 5);
+		add_action('wc_warranty_settings_tabs', __CLASS__ . '::smsalertWarrantyTab');
+		add_action('wc_warranty_settings_panels', __CLASS__ . '::smsalertWarrantySettingsPanels');
+
+		add_filter('woocommerce_warranty_settings', array( $this, 'registerSettings' ));
+		add_action('woocommerce_admin_field_smsalert_warranty_templates', array( $this, 'renderTemplatesField' ));
+		add_filter('woocommerce_admin_settings_sanitize_option', array( $this, 'sanitizeTemplatesField' ), 10, 3);
+
+		add_action('wc_warranty_status_updated', array( $this, 'onRmaStatusUpdate' ), 10, 3);
+		add_action('wc_warranty_created', array( $this, 'onNewRmaRequest' ), 5);
     }
+	
+	/**
+	 * Register the tab's field so update_settings() saves it.
+	 */
+	public function registerSettings( $settings )
+	{
+		$settings['smsalert_warranty'] = array(
+			array(
+				'id'   => 'smsalert_warranty',
+				'type' => 'smsalert_warranty_templates',
+			),
+		);
+		return $settings;
+	}
+
+	/**
+	 * Render the field using the existing template.
+	 */
+	public function renderTemplatesField( $value )
+	{
+		$return_warranty_param = array(
+			'checkTemplateFor' => 'return_warranty',
+			'templates'        => self::getReturnWarrantyTemplates(),
+		);
+		smsalert_get_template('views/message-template.php', $return_warranty_param);
+	}
+
+	/**
+	 * Sanitize the posted array (keeps line breaks in SMS text).
+	 */
+	public function sanitizeTemplatesField( $value, $option, $raw_value )
+	{
+		if ('smsalert_warranty_templates' !== $option['type'] ) {
+			return $value;
+		}
+
+		$clean = array();
+		foreach ( (array) $raw_value as $key => $val ) {
+			$clean[ sanitize_key($key) ] = is_array($val)
+				? array_map('sanitize_textarea_field', $val)
+				: sanitize_textarea_field($val);
+		}
+		return $clean;
+	}
 
     /**
      * Get warranty status function.
@@ -61,35 +108,6 @@ class Sa_Return_Warranty
 
         $wc_warranty = new WooCommerce_Warranty();
         return $wc_warranty->get_default_statuses();
-    }
-
-    /**
-     * Update wc warranty settings function.
-     *
-     * @param array $data data.
-     *
-     * @return void
-     */
-    public function updateWcWarrantySettings( $data )
-    {
-		if(current_user_can('manage_options') && !empty($_POST['smsalert_nonce']) && wp_verify_nonce( sanitize_text_field(wp_unslash($_POST['smsalert_nonce'])), 'smsalert_wp_nonce' ))
-        {
-          $options = $_POST;
-          if ('smsalert_warranty' === $options['tab'] ) {
-			foreach ( $options as $name => $value ) {
-				if(!is_array($value))
-				{
-					continue;
-				}
-				foreach ( $value as $k => $v ) {
-					if (! is_array($v) ) {
-						$value[ $k ] = sanitize_text_field(wp_unslash($v));
-					}
-				}
-                update_option($name, $value);
-            }
-         }
-		}
     }
 
     /**
@@ -109,32 +127,25 @@ class Sa_Return_Warranty
             $order_id    = get_post_meta($request_id, '_order_id', true);
             $rma_id      = get_post_meta($request_id, '_code', true);
             $order       = wc_get_order($order_id);
-            global $wpdb;
-            $products = $items = $wpdb->get_results(
-                $wpdb->prepare(
-                    "SELECT *
-				FROM {$wpdb->prefix}wc_warranty_products
-				WHERE request_id                                        = %d",
-                    $request_id
-                ),
-                ARRAY_A
-            );
+            $products   = function_exists( 'warranty_get_request_items' )? warranty_get_request_items( $request_id ): array();
 
-            $item_name = '';
-            foreach ( $products as $product ) {
+            $item_names = array();
 
-                if (empty($product['product_id']) && empty($item['product_name']) ) {
-                    continue;
-                }
+			foreach ( $products as $product ) {
+				$product_id   = ! empty( $product['product_id'] ) ? (int) $product['product_id'] : 0;
+				$product_name = ! empty( $product['product_name'] ) ? $product['product_name'] : '';
 
-                if (0 === $product['product_id'] ) {
-                    $item_name .= $item['product_name'] . ', ';
-                } else {
-                    $item_name .= $this->warrantyGetProductName($product['product_id']) . ', ';
-                }
-            }
+				if ( ! $product_id && '' === $product_name ) {
+					continue;
+				}
+				if ( ! $product_id ) {
+					$item_names[] = $product_name;
+				} else {
+					$item_names[] = $this->warrantyGetProductName( $product_id );
+				}
+			}
 
-            $item_name                  = rtrim($item_name, ', ');
+            $item_name = implode( ', ', $item_names );		
             $sms_content                = str_replace('[item_name]', $item_name, $sms_content);
             $buyer_sms_data             = array();
             if (version_compare(WC_VERSION, '7.1', '<') ) {
@@ -200,7 +211,7 @@ class Sa_Return_Warranty
      */
     public static function smsalertWarrantyTab()
     {
-        $active_tab = isset($_GET['tab']) ? sanitize_text_field(wp_unslash($_GET['tab'])) : '';
+        $active_tab = sanitize_key( (string) filter_input( INPUT_GET, 'tab' ) );
         ?>
         <a href="admin.php?page=warranties-settings&tab=smsalert_warranty" class="nav-tab <?php echo ( 'smsalert_warranty' === $active_tab ) ? 'nav-tab-active' : ''; ?>"><?php esc_attr_e('SMS Alert', 'sms-alert'); ?></a>
         <?php
@@ -211,29 +222,18 @@ class Sa_Return_Warranty
      *
      * @return void
      */
-    public static function smsalertWarrantySettingsPanels()
-    {
-        $active_tab = isset($_GET['tab']) ? sanitize_text_field(wp_unslash($_GET['tab'])) : '';
+	public static function smsalertWarrantySettingsPanels( $active_tab )
+	{
+		if ('smsalert_warranty' !== $active_tab ) {
+			return;
+		}
 
-        if ('smsalert_warranty' === $active_tab ) {
-            $return_warranty_param = array(
-            'checkTemplateFor' => 'return_warranty',
-            'templates'        => self::getReturnWarrantyTemplates(),
-            );
-			echo wp_kses(
-				wp_nonce_field('smsalert_wp_nonce', 'smsalert_nonce', true, false),
-				array(
-					'input' => array(
-						'type'  => true,
-						'id'    => true,
-						'name'  => true,
-						'value' => true,
-					),
-				)
-			);
-            get_smsalert_template('views/message-template.php', $return_warranty_param);
-        }
-    }
+		$fields = Warranty_Settings::get_settings_fields();
+
+		if (! empty($fields['smsalert_warranty']) ) {
+			WC_Admin_Settings::output_fields($fields['smsalert_warranty']);
+		}
+	}
 
     /**
      * Add default settings to savesetting in setting-options.

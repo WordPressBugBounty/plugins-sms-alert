@@ -452,16 +452,8 @@ class WCSubscription
         $customer_notify = smsalert_get_option('customer_notify', 'smsalert_wc_renewal', 'on');
         $subscription_id = $subscription->get_ID();
         $next_payment_date_dt = $subscription->get_date('next_payment');
-        global $wpdb;
-        $table_name           = $wpdb->prefix . 'smsalert_renewal_reminders';
-        $subscription_details = $wpdb->get_results(
-			$wpdb->prepare(
-				"SELECT next_payment_date, notification_sent_date
-				FROM `" . esc_sql($table_name) . "`
-				WHERE subscription_id = %d",
-				$subscription_id
-			)
-		);
+		$source          = 'woocommerce-subscriptions';
+        $subscription_details = SMSAlert_DB::getRenewalReminderById($subscription_id,$source);
         if ('active' === $subscription->get_status() && 'on' === $customer_notify && $next_payment_date_dt ) {
             $scheduler_data = get_option('smsalert_wc_renewal_scheduler');
             if (isset($scheduler_data['cron']) && ! empty($scheduler_data['cron']) ) {
@@ -474,31 +466,15 @@ class WCSubscription
 						->format('Y-m-d');
                     if ($sdata['frequency'] > 0 && $sdata['message'] != '' ) {
                         if ($subscription_details ) {
-                            $wpdb->update(
-                                $table_name,
-                                array(
-                                'next_payment_date' => $next_payment_date,
-                                'subscription_text' => $sdata['message'],
-                                'notification_sent_date' => $notify_days_before,
-                                ),
-                                array( 'subscription_id' => $subscription_id )
-                            );
+							SMSAlert_DB::updateRenewalReminder($subscription_id, $source, array('next_payment_date' => $next_payment_date,'source'     => $source,'subscription_text' => $sdata['message'],'notification_sent_date' => $notify_days_before));
                         } else {
-                            $wpdb->insert(
-                                $table_name,
-                                array(
-                                'subscription_id'   => $subscription_id,
-                                'subscription_text' => $sdata['message'],
-                                'next_payment_date' => $next_payment_date,
-                                'notification_sent_date' => $notify_days_before,
-                                )
-                            );
+							SMSAlert_DB::addRenewalReminder($subscription_id, $source, $sdata['message'], $next_payment_date,$notify_days_before);
                         }
                     }
                 }
             }
         } else {
-            $wpdb->delete($table_name, array( 'subscription_id' => $subscription_id ));
+             SMSAlert_DB::deleteRenewalReminder($subscription_id,$source);
         }
     }
 
@@ -509,19 +485,10 @@ class WCSubscription
      */
     public function smsalertSendSms()
     {
-        global $wpdb;
         $customer_notify      = smsalert_get_option('customer_notify', 'smsalert_wc_renewal', 'on');
-        $table_name           = $wpdb->prefix . 'smsalert_renewal_reminders';
         $today                = new DateTime();
         $today                = $today->format('Y-m-d');
-        $subscription_details = $wpdb->get_results(
-			$wpdb->prepare(
-				"SELECT *
-				FROM `" . esc_sql($table_name) . "`
-				WHERE notification_sent_date = %s",
-				$today
-			)
-		);
+        $subscription_details = SMSAlert_DB::getRenewalReminder($today,'woocommerce-subscriptions');
         if ('on' === $customer_notify && $subscription_details ) {
             foreach ( $subscription_details as $subscription ) {
                 $subscription_id           = $subscription->subscription_id;

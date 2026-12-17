@@ -1,16 +1,16 @@
-﻿=== SMS Alert – WooCommerce SMS Notifications & COD OTP Verification ===
+﻿=== SMS Alert – WooCommerce SMS, OTP Verification & Notifications ===
 
 Contributors: cozyvision1
 Tags: WooCommerce SMS, SMS notifications, OTP verification, COD verification, Login with OTP
 Requires at least: 5.5
-Tested up to: 7.1
-Stable tag: 4.0.4
+Tested up to: 7.2
+Stable tag: 4.0.5
 Requires PHP: 5.6
 License: GPLv2
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
 WooCommerce SMS notifications, COD OTP verification, OTP login, abandoned cart reminders and order updates for customers and admins.
-
+a
 == Description ==
 
 SMS Alert is a complete SMS plugin for WordPress and WooCommerce that helps businesses automate customer notifications, verify Cash on Delivery (COD) orders with OTP, and send transactional SMS.
@@ -99,7 +99,7 @@ https://youtu.be/nSoXZBWEG5k
 
 = Integrations =
 
-SMS Alert integrates with 50+ plugins. Full setup guides for each are in the [SMS Alert documentation](https://kb.smsalert.co.in/wordpress). Highlights:
+SMS Alert integrates with 50+ plugins. Full setup guides for each are in the [SMS Alert documentation](https://kb.smsalert.co.in/knowledgebase/wordpress-sms-plugin/). Highlights:
 
 **Form builders (notifications and OTP verification):** Contact Form 7, WPForms, Fluent Forms, Gravity Forms, Ninja Forms, Elementor Forms, Formidable Forms, Forminator, Everest Forms, WS Form, Form Maker. Notifications only: MetForm, JetFormBuilder.
 
@@ -124,7 +124,7 @@ Compatible with WPML and Loco Translate. Help translate the plugin at [translate
 = Support =
 * Email: support@cozyvision.com
 * [WordPress support forum](https://wordpress.org/support/plugin/sms-alert)
-* [Documentation](https://kb.smsalert.co.in/wordpress)
+* [Documentation](https://kb.smsalert.co.in/knowledgebase/wordpress-sms-plugin/)
 
 == External Services ==
 This plugin connects to the [SMS Alert](https://www.smsalert.co.in) service, operated by Cozy Vision Technologies Pvt. Ltd., to send SMS and OTP messages. The plugin cannot send messages without an SMS Alert account.
@@ -195,7 +195,7 @@ Yes. It works with many form builders, booking plugins and membership systems. S
 
 = Is it DLT compliant for Indian SMS regulations? =
 
-MS Alert supports DLT-enabled transactional SMS delivery in India. Businesses must complete the applicable Principal Entity registration and configure their approved sender IDs (headers) and SMS content templates with their telecom provider. SMS delivery is subject to applicable TRAI regulations and telecom operator requirements.
+SMS Alert supports DLT-enabled transactional SMS delivery in India. Businesses must complete the applicable Principal Entity registration and configure their approved sender IDs (headers) and SMS content templates with their telecom provider. SMS delivery is subject to applicable TRAI regulations and telecom operator requirements.
 
 = Which countries can I send SMS to? =
 
@@ -277,7 +277,7 @@ Please post feature requests on the [support forum](https://wordpress.org/suppor
 
 = Where can I find the documentation? =
 
-See the [plugin usage guide](https://kb.smsalert.co.in/wordpress).
+See the [plugin usage guide](https://kb.smsalert.co.in/knowledgebase/wordpress-sms-plugin/).
 
 = How can I report security bugs? =
 
@@ -303,6 +303,10 @@ Report security bugs through the [Patchstack Vulnerability Disclosure Program](h
 == Changelog ==
 
 For earlier versions, see changelog.txt.
+
+= 4.0.5 =
+* Enhancement: Security fixes.
+* Tested with the latest WordPress and WooCommerce versions.
 
 = 4.0.4 =
 * Enhancement: Security fixes.

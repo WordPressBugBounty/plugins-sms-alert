@@ -44,6 +44,13 @@ class ProfileRegistrationForm extends FormInterface
      * @var stirng
      */
     private $phone_form_id = "input[name^='billing_phone']";
+	
+	/**
+     * Woocommerce submitted phone
+     *
+     * @var $submitted_phone submitted_phone
+     */
+    private $submitted_phone = '';
 
     /**
      * Handle OTP form
@@ -52,21 +59,101 @@ class ProfileRegistrationForm extends FormInterface
      */
     public function handleForm()
     {
-        add_action('wppb_after_form_fields', array( $this, 'wppbPhoneAddFormFormBuilder' ), 10, 2);
+        add_action('wppb_after_form_fields', array( $this, 'AddRegisterOTP' ), 10, 2);
+		add_filter( 'wppb_change_form_fields', array( $this, 'addPhoneField' ), 10, 2 );
+		add_filter( 'wppb_check_form_field_input',array( $this, 'my_pb_pre_register_check'), 20, 4 );
+		add_filter('sa_get_user_phone_no', array( $this, 'saUpdateBillingPhone' ), 10, 2); 
     }
+	
+	/**
+     * Update phone field
+     *
+     * @param string $billing_phone billing phone
+     * @param int    $user_id       user id
+     *
+     * @return void
+     */
+    public function saUpdateBillingPhone($billing_phone, $user_id)
+    {
+       if ( ! empty( $billing_phone ) ) {
+			return SmsAlertcURLOTP::checkPhoneNos( $billing_phone );
+		}
+		if ( '' !== $this->submitted_phone ) {
+			return SmsAlertcURLOTP::checkPhoneNos( $this->submitted_phone );
+		}
+		return $billing_phone;
+    }
+	
+	/**
+     * Set phone field
+     *
+     * @param string $message billing message
+     * @param array    $field       field
+     * @param array    $request_data       request_data
+     * @param string    $form_location       form_location
+     *
+     * @return void
+     */
+	function my_pb_pre_register_check( $message, $field, $request_data, $form_location ) 
+	{
+		if ( $form_location !== 'register' ) {
+          return $message;
+		}
+
+		if ( $field['meta-name'] === 'billing_phone' ) {
+			$value = isset( $request_data['billing_phone'] ) ? sanitize_text_field( $request_data['billing_phone'] ) : '';
+
+			if ( $value != '' ) {
+				$this->submitted_phone = $value;
+			}
+		}
+
+		return $message;
+	}
+	
+	/**
+     * Add Phone field to form builder
+     *
+     * @param array $fields        form fields.
+     * @param array $args form args.
+     *
+     * @return void
+     */
+	function addPhoneField( $fields, $args ) {
+
+		if ( ! is_array( $fields ) ) {
+			$fields = array();
+		}
+
+		foreach ( $fields as $f ) {
+			if ( isset( $f['meta-name'] ) && $f['meta-name'] === 'billing_phone' ) {
+				return $fields;
+			}
+		}
+
+		$fields[] = array(
+			'field'         => 'Input',
+			'field-title'   => 'Phone',
+			'meta-name'     => 'billing_phone',
+			'description'   => '',
+			'required'      => 'Yes',
+			'id'            => 'billing_phone'
+		);
+
+		return $fields;
+	}
 
     /**
-     * Add Phone field to form builder
+     * Add otp to form builder
      *
      * @param string $output        form output.
      * @param string $form_location form location.
      *
      * @return void
      */
-    public static function wppbPhoneAddFormFormBuilder( $output, $form_location = '' )
+    public static function AddRegisterOTP( $output, $form_location = '' )
     {
         if ('register' === $form_location ) {
-            echo '<li class="wppb-form-field wppb-default-phone" id="wppb-form-element-14"><label for="billing_phone">Phone<span class="wppb-required" title="This field is required">*</span></label><input class="text-input " name="billing_phone" type="text" id="billing_phone" value="" autocomplete="off" required=""></li></ul>';
             echo do_shortcode('[sa_verify id="form1" phone_selector="#billing_phone" submit_selector= "register" ]');
         }
     }

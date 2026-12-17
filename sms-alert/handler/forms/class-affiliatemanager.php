@@ -63,6 +63,13 @@ class AffiliateManager extends FormInterface
      * @var stirng
      */
     private $phone_form_id = 'input[name=_phoneNumber]';
+	
+	/**
+     * Phone.
+     *
+     * @var stirng
+     */
+	private $phone = '';
 
     /**
      * Update billing phone after registration.
@@ -74,15 +81,16 @@ class AffiliateManager extends FormInterface
      */
     public function saUpdateBillingPhone( $billing_phone, $user_id )
     {
-        if (! isset($_SESSION[ $this->form_session_var ]) ) {
-            return $billing_phone;
-        }
-        if (isset($_POST[ $this->phone_field_key ]) ) {
-            $phone=sanitize_text_field(wp_unslash($_POST[$this->phone_field_key]));
-            return ( ! empty($billing_phone) ) ? $billing_phone : $phone;
-        }
-        
-        return $billing_phone;
+        if ( ! isset( $_SESSION[ $this->form_session_var ] ) || ! empty( $billing_phone ) ) {
+			return $billing_phone;
+		}
+		if ( '' !== $this->phone ) {
+			return $this->phone;
+		}
+		if ( ! empty( $_SESSION[ $this->form_phone_ver ] ) ) {
+			return sanitize_text_field( $_SESSION[ $this->form_phone_ver ] );
+		}
+		return $billing_phone;
     }
 
     /**
@@ -152,7 +160,10 @@ class AffiliateManager extends FormInterface
         
         switch ( trim(sanitize_text_field(wp_unslash($_REQUEST['handler']))) ) {
         case 'addTransaction':
-            $this->afterAddedWpamTransaction($_REQUEST);
+			if(wp_get_current_user()->has_cap(WPAM_PluginConfig::$AdminCap) && !empty($_REQUEST['nonce']) && wp_verify_nonce(sanitize_text_field(wp_unslash($_REQUEST['nonce'])), 'wpam-ajax-add-transaction'))
+			{
+			  $this->afterAddedWpamTransaction($_REQUEST);
+			}
             break;
         }
     }
@@ -207,15 +218,14 @@ class AffiliateManager extends FormInterface
      */
     public static function getTransactionDetail( $order_id = null )
     {
-        global $wpdb;
-		$txn_record = $wpdb->get_row($wpdb->prepare(
-			"SELECT *
-			FROM {$wpdb->prefix}wpam_transactions
-			WHERE referenceId = %s
-			ORDER BY transactionId DESC",
-			$order_id
-		));
-		return $txn_record;
+		if ( class_exists( 'WPAM_Data_DataAccess' ) ) {
+        $dataAccess = new WPAM_Data_DataAccess();
+			if ( method_exists( $dataAccess, 'getTransactionRepository' ) ) {
+				$repo  = $dataAccess->getTransactionRepository();
+		        return $repo->loadBy( array( 'referenceId' => $order_id ) );
+		    }
+		}
+		return null;
     }
 
     /**
@@ -301,18 +311,17 @@ class AffiliateManager extends FormInterface
      */
     public static function getAffiliateById( $affiliate_id = null )
     {
-        global $wpdb;
-		$db_fields = $wpdb->get_results(
-			$wpdb->prepare(
-				"SELECT *
-				FROM {$wpdb->prefix}wpam_affiliates
-				WHERE affiliateId = %s",
-				$affiliate_id
-			),
-			ARRAY_A
-		);
-		$response  = array_shift($db_fields);
-		return $response;
+        if ( class_exists( 'WPAM_Data_DataAccess' ) ) {
+        $dataAccess = new WPAM_Data_DataAccess();
+			if ( method_exists( $dataAccess, 'getAffiliateRepository' ) ) {
+				$repo      = $dataAccess->getAffiliateRepository();
+				$affiliate = is_object( $repo ) ? $repo->loadBy( array( 'affiliateId' => (int) $affiliate_id ) ) : null;
+				if ( $affiliate ) {
+					return (array) $affiliate;
+				}
+			}
+		}
+		return null;
     }
 
     /**
@@ -324,7 +333,6 @@ class AffiliateManager extends FormInterface
      * @param array $data affiliate_id,amount,type are mandatory field.
      *
      * @return void
-     */
     public static function afterAddedWpamTransaction( $data = array() )
     {
         $affiliate_id=isset($data['wpam_aff_id'])?$data['wpam_aff_id']:$data['affiliateId'];
@@ -394,7 +402,6 @@ class AffiliateManager extends FormInterface
     public static function afterChangedWpamStatus( $affiliate_id )
     {
         $am_user          = self::getAffiliateById($affiliate_id);
-
         if (count($am_user) > 0 ) {
 			$status           = $am_user['status'];
 			$buyer_sms_notify = smsalert_get_option(
@@ -474,14 +481,10 @@ class AffiliateManager extends FormInterface
         if (! SmsAlertcURLOTP::validateCountryCode($phone)) {        
             return false;
         }
+		$this->phone = $phone;
         if (isset($_SESSION['sa_aff_mobile_verified']) ) {
             unset($_SESSION['sa_aff_mobile_verified']);
-
-            $auto_approved = get_option('wpam_auto_aff_approve_enabled', 'on');
-            if ('on' === $auto_approved ) {
-                $_POST['register'] = 'Register'; // requires for creating wp user.
-            }
-            return $_POST;
+            return;
         }
 
         if (! empty($request) ) {

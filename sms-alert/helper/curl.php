@@ -45,7 +45,7 @@ class SmsAlertcURLOTP
         'server_name' => ( ( ! empty($_SERVER['SERVER_NAME']) ) ? sanitize_text_field(wp_unslash($_SERVER['SERVER_NAME'])) : '' ),
         'admin_url'   => admin_url(),
         );
-        $emailcontent = get_smsalert_template('template/emails/mismatch-template.php', $params, true);
+        $emailcontent = smsalert_get_template('template/emails/mismatch-template.php', $params, true);
         wp_mail($to_mail, 'SMS Alert - Template Mismatch', $emailcontent, 'content-type:text/html');
     }
 
@@ -68,7 +68,7 @@ class SmsAlertcURLOTP
         'server_name' => ( ( ! empty($_SERVER['SERVER_NAME']) ) ? sanitize_text_field(wp_unslash($_SERVER['SERVER_NAME'])) : '' ),
         'admin_url'   => admin_url(),
         );
-        $emailcontent = get_smsalert_template('template/emails/invalid-credentials.php', $params, true);
+        $emailcontent = smsalert_get_template('template/emails/invalid-credentials.php', $params, true);
         wp_mail($to_mail, 'SMS Alert - Wrong Credentials', $emailcontent, 'content-type:text/html');
     }
     
@@ -91,7 +91,7 @@ class SmsAlertcURLOTP
         'server_name' => ( ( ! empty($_SERVER['SERVER_NAME']) ) ? sanitize_text_field(wp_unslash($_SERVER['SERVER_NAME'])) : '' ),
         'admin_url'   => admin_url(),
         );
-        $emailcontent = get_smsalert_template('template/emails/dormant-account.php', $params, true);
+        $emailcontent = smsalert_get_template('template/emails/dormant-account.php', $params, true);
         wp_mail($to_mail, 'SMS Alert - Dormant Account', $emailcontent, 'content-type:text/html');
     }
 
@@ -241,16 +241,7 @@ class SmsAlertcURLOTP
 		if (SmsAlertUtility::isPlayground()) {
 		 return  '{"status": "success","description": {"desc": "1 messages scheduled for delievery"}}';
 		} 
-        $phone                  = self::checkPhoneNos($phone);        
-        $cookie_value           = get_smsalert_cookie($phone);
-        $max_otp_resend_allowed = !empty(SmsAlertUtility::get_elementor_data("max_otp_resend_allowed"))?SmsAlertUtility::get_elementor_data("max_otp_resend_allowed"):smsalert_get_option('max_otp_resend_allowed', 'smsalert_general', '4');
-
-        if ($cookie_value >= $max_otp_resend_allowed ) {
-            $data                        = array();
-            $data['status']              = 'error';
-            $data['description']['desc'] = __('Maximum OTP limit exceeded', 'sms-alert');
-            return json_encode($data);
-        }
+        $phone        = self::checkPhoneNos($phone);
 
         $response = false;
         $username = smsalert_get_option('smsalert_name', 'smsalert_gateway');
@@ -266,13 +257,27 @@ class SmsAlertcURLOTP
             $data['description']['desc'] = __('phone number not valid', 'sms-alert');
             return json_encode($data);
         }
-
+        
+        $cookie_value = smsalert_get_cookie($phone);
         if (empty($username) || empty($password) || empty($senderid) ) {
             $data                        = array();
             $data['status']              = 'error';
             $data['description']['desc'] = __('Wrong SMSAlert credentials', 'sms-alert');
             return json_encode($data);
         }
+		$max_otp_resend_allowed = !empty(SmsAlertUtility::get_elementor_data("max_otp_resend_allowed"))
+			? SmsAlertUtility::get_elementor_data("max_otp_resend_allowed")
+			: smsalert_get_option('max_otp_resend_allowed', 'smsalert_general', '4');
+
+		$throttle = smsalert_otp_throttle_hit($phone, $max_otp_resend_allowed);
+
+		if ( false === $throttle ) {
+			$data                        = array();
+			$data['status']              = 'error';
+			$data['description']['desc'] = __('Maximum OTP limit exceeded', 'sms-alert');
+
+			return json_encode($data);
+		}
         $url = 'https://www.smsalert.co.in/api/mverify.json';
 
         $fields       = array(
@@ -292,7 +297,7 @@ class SmsAlertcURLOTP
                 $response = false;
             }
         } else {
-            create_smsalert_cookie($phone, $cookie_value + 1);
+            smsalert_create_cookie($phone, $cookie_value + 1);
         }
 
         return $response;
@@ -346,7 +351,7 @@ class SmsAlertcURLOTP
         $response = self::callAPI($url, $fields, null);
         $content  = json_decode($response, true);
         if (isset($content['description']['desc']) && strcasecmp($content['description']['desc'], 'Code Matched successfully.') === 0 ) {
-            clear_smsalert_cookie($mobileno);
+            smsalert_clear_cookie($mobileno);
         }
 
         return $response;

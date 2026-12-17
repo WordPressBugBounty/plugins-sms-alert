@@ -138,8 +138,8 @@ class SA_Abandoned_Cart
         $this->loader->add_action('wp_enqueue_scripts', $plugin_public, 'enqueueStyles');
         $this->loader->add_action('wp_enqueue_scripts', $plugin_public, 'enqueueScripts');
         $this->loader->add_action('woocommerce_after_checkout_form', $plugin_public, 'addAdditionalScriptsOnCheckout'); // Adds additional functionality only to Checkout page
-        $this->loader->add_action('wp_ajax_nopriv_save_data', $plugin_public, 'saveUserData'); // Handles data saving using Ajax after any changes made by the user on the Phone field in Checkout form
-        $this->loader->add_action('wp_ajax_save_data', $plugin_public, 'saveUserData'); // Handles data saving using Ajax after any changes made by the user on the Mobile field for Logged in users
+        //$this->loader->add_action('wp_ajax_nopriv_save_data', $plugin_public, 'saveUserData'); // Handles data saving using Ajax after any changes made by the user on the Phone field in Checkout form
+        //$this->loader->add_action('wp_ajax_save_data', $plugin_public, 'saveUserData'); // Handles data saving using Ajax after any changes made by the user on the Mobile field for Logged in users
         $this->loader->add_action('woocommerce_add_to_cart', $plugin_public, 'saveLoggedInUserData', 200); // Handles data saving if an item is added to shopping cart, 200 = priority set to run the function last after all other functions are finished
         $this->loader->add_action('woocommerce_cart_actions', $plugin_public, 'saveLoggedInUserData', 200); // Handles data updating if a cart is updated. 200 = priority set to run the function last after all other functions are finished
         $this->loader->add_action('woocommerce_cart_item_removed', $plugin_public, 'saveLoggedInUserData', 200); // Handles data updating if an item is removed from cart. 200 = priority set to run the function last after all other functions are finished
@@ -148,7 +148,13 @@ class SA_Abandoned_Cart
         $this->loader->add_action('woocommerce_cart_item_removed', $plugin_public, 'updateCartData', 210);
 
         $this->loader->add_action('wp_loaded', $plugin_admin, 'restoreCart'); // Restoring abandoned cart if a user returns back from an abandoned cart msg link
-        $this->loader->add_filter('woocommerce_checkout_fields', $plugin_public, 'restoreInputData', 1); // Restoring previous user input in Checkout form
+        $this->loader->add_filter(
+			'woocommerce_checkout_get_value',
+			$plugin_public,
+			'restoreInputData',
+			10,
+			2
+		);
         $this->loader->add_action('wp_footer', $plugin_public, 'displayExitIntentForm'); // Outputing the exit intent form in the footer of the page
         $this->loader->add_action('wp_ajax_nopriv_insert_exit_intent', $plugin_public, 'displayExitIntentForm'); // Outputing the exit intent form in case if Ajax Add to Cart button pressed if the user is not logged in
         $this->loader->add_action('wp_ajax_insert_exit_intent', $plugin_public, 'displayExitIntentForm'); // Outputing the exit intent form in case if Ajax Add to Cart button pressed if the user is logged in
@@ -501,14 +507,7 @@ class SA_Cart_Admin
     public function modifyMessage($message, $type, $post_id)
     {
         if ('abandoned_data' === $type) {
-            global $wpdb;
-            $table_name     = $wpdb->prefix . SA_CART_TABLE_NAME;
-			
-			$post_id = absint($post_id);
-			$data = $wpdb->get_row(
-				$wpdb->prepare("SELECT * FROM `" . esc_sql($table_name) . "` WHERE id = %d", $post_id),
-				ARRAY_A
-			);
+			$data = SMSAlert_DB::sa_cart_get_by_id(absint( $post_id));
 			if ($data) {
 				$data['checkout_url'] = $this->create_cart_url($data['email'], $data['session_id'], $data['id']);
 				$message = $this->parseSmsBody($data, $message);
@@ -527,42 +526,26 @@ class SA_Cart_Admin
         if (! class_exists('SA_Admin_Table') ) {
             return;
         }
-        global $wpdb, $pagenow;
-        $table_name = $wpdb->prefix . SA_CART_TABLE_NAME;
+        global $pagenow,$plugin_page;
 
         $wp_list_table = new SA_Admin_Table();
         $wp_list_table->prepareItems();
-        
-        // Output table contents
-        $deleted = false;
-        if ('delete' === $wp_list_table->current_action() ) {
-            if (!empty($_REQUEST['id']) && is_array($_REQUEST['id']) ) { // If deleting multiple lines from table
-                $deleted_row_count = count($_REQUEST['id']);
-            } else { // If a single row is deleted
-                $deleted_row_count = 1;
-            }
-            $deleted = true;
-        }
         ?>
         <div class="wrap">
             <h1>Abandoned Cart <a href="admin.php?page=ab-cart-reports" class="button action">View Reports</a></h1>
             <h2 id="heading-for-admin-notice-dislay"></h2>
 
         <?php
-        if ('admin.php' === $pagenow && !empty($_GET['page']) && 'ab-cart' === $_GET['page'] ) {
-            if ($deleted ) {
-                ?>
-                    <div class="updated below-h2" id="message"><p>Items deleted:  <?php echo esc_attr($deleted_row_count); ?></p></div>
-                <?php
-            }
-            if (0 === self::abandonedCartCount() ) { // If no abandoned carts, then output this note
+        if ('admin.php' === $pagenow && 'ab-cart' === $plugin_page ) {
+            settings_errors('smsalert_cart_notices');
+            if (0 === SMSAlert_DB::abandonedCartCount() ) { // If no abandoned carts, then output this note
                 ?>
                 <p>
                 <?php esc_html_e('Looks like you do not have any saved Abandoned carts yet.<br/>But do not worry, as soon as someone fills the <strong>Phone number</strong> fields of your WooCommerce Checkout form and abandons the cart, it will automatically appear here.', 'sms-alert'); ?>
                 </p>
             <?php } else { ?>
                 <form method="GET">
-                    <input type="hidden" name="page" value="<?php echo !empty($_REQUEST['page'])?esc_attr(sanitize_text_field(wp_unslash($_REQUEST['page']))):''; ?>"/>
+                    <input type="hidden" name="page" value="<?php echo esc_attr($plugin_page); ?>"/>
                 <?php $wp_list_table->display(); ?>
                 </form>
                 <?php
@@ -670,21 +653,11 @@ class SA_Cart_Admin
      */
     public static function saGetRangeData( $selected_data_range, $start_date, $end_date )
     {
-        global $wpdb;
-        $table_name = $wpdb->prefix . SA_CART_TABLE_NAME;
         if ('' === $start_date && '' === $end_date ) {
             return array();
         }
-        $results = $wpdb->get_results(
-			$wpdb->prepare(
-				"SELECT cart_total, msg_sent, recovered, currency
-				 FROM `" . esc_sql($table_name) . "`
-				 WHERE `time` >= %s AND `time` <= %s",
-				$start_date,
-				$end_date
-			),
-			ARRAY_A
-		);
+		$results = SMSAlert_DB::getCartResults($start_date,$end_date,'stats');
+		
         $rec_amount   = 0;
         $ab_amount    = 0;
         $ab_carts     = 0;
@@ -848,7 +821,8 @@ class SA_Cart_Admin
      */
     public static function display_reports_page()
     {
-        if (!empty($_GET['page']) && 'ab-cart-reports' === $_GET['page'] ) {
+		global $plugin_page;
+        if ('ab-cart-reports' === $plugin_page ) {
             wp_enqueue_script(
                 'd3_js',
                 SA_MOV_URL . 'js/d3.v3.min.js',
@@ -867,17 +841,17 @@ class SA_Cart_Admin
             'last_year'    => __('Last Year', 'sms-alert'),
             'custom'       => __('Custom', 'sms-alert'),
             );
-            $sa_duration_range        = isset($_GET['smsalert_date_range']) ? sanitize_text_field(wp_unslash($_GET['smsalert_date_range'])) : 'this_month';
+            $sa_duration_range = sanitize_text_field( (string) filter_input( INPUT_GET, 'smsalert_date_range' ) );
+			$sa_duration_range = '' !== $sa_duration_range ? $sa_duration_range : 'this_month';
 
-            $start_date              = isset($_GET['sa_start_date']) ? sanitize_text_field(wp_unslash($_GET['sa_start_date'])) : '';
-            $end_date                = isset($_GET['sa_end_date']) ? sanitize_text_field(wp_unslash($_GET['sa_end_date'])) : '';
-            $start_end_date_div_show = ( ! isset($_GET['smsalert_date_range']) || 'custom' !== $_GET['smsalert_date_range'] ) ? 'none' : 'block';
+			$start_date = sanitize_text_field( (string) filter_input( INPUT_GET, 'sa_start_date' ) );
+			$end_date   = sanitize_text_field( (string) filter_input( INPUT_GET, 'sa_end_date' ) );
             ?>
         <div class="wrap">
             <h1>Abandoned Cart Reports <a href="admin.php?page=ab-cart" class="button action">View List</a></h1>
             <h2 id="heading-for-admin-notice-dislay"></h2>
                 <form method="GET">
-                    <input type="hidden" name="page" value="<?php echo !empty($_REQUEST['page'])?esc_attr(sanitize_text_field(wp_unslash($_REQUEST['page']))):''; ?>"/>
+                    <input type="hidden" name="page" value="<?php echo esc_attr($plugin_page); ?>"/>
                     <div class="main_start_end_date" id="main_start_end_date" >
                 <div class = "filter_date_drop_down" id = "filter_date_drop_down" >
                     <label class="date_time_filter_label" for="date_time_filter_label">
@@ -897,7 +871,7 @@ class SA_Cart_Admin
             }
             ?>
                     </select>
-                    <div class = "sa_start_end_date_div" id = "sa_start_end_date_div" style="display: <?php echo esc_attr($start_end_date_div_show); ?>"  >
+                    <div class="sa_start_end_date_div" id="sa_start_end_date_div" <?php echo ( 'custom' !== $sa_duration_range ) ? 'hidden' : ''; ?>>
                         <input type="date" id="sa_start_date" name="sa_start_date" value="<?php echo esc_attr($start_date); ?>" placeholder="yyyy-mm-dd"/>
                         <input type="date" id="sa_end_date" name="sa_end_date" value="<?php echo esc_attr($end_date); ?>" placeholder="yyyy-mm-dd"/>
                     </div>
@@ -1000,10 +974,10 @@ class SA_Cart_Admin
      */
     function displayWpCronWarnings()
     {
-        global $pagenow;
+        global $pagenow,$plugin_page;
 
         // Checking if we are on open plugin page
-        if ('admin.php' === $pagenow && !empty($_GET['page']) && 'sms-alert' === sanitize_text_field(wp_unslash($_GET['page'])) ) {
+        if ('admin.php' === $pagenow && 'sms-alert' === $plugin_page ) {
 
             // Checking if WP Cron hooks are scheduled
             $missing_hooks = array();
@@ -1078,10 +1052,7 @@ class SA_Cart_Admin
             return;
         }
 
-        global $wpdb;
-        $cron_frequency = CART_CRON_INTERVAL; // pick data from previous CART_CRON_INTERVAL min
-        $table_name     = $wpdb->prefix . SA_CART_TABLE_NAME;
-
+        $cron_frequency = CART_CRON_INTERVAL; 
         $scheduler_data = get_option('smsalert_abandoned_cart_scheduler');
         $quiet_hours = smsalert_get_option('enable_quiet_hours', 'smsalert_abandoned_cart', '0');
         $form_quiet_hours = smsalert_get_option('from_quiet_hours', 'smsalert_abandoned_cart', '22:00');
@@ -1099,20 +1070,7 @@ class SA_Cart_Admin
 
 			$todate = $datetime->modify('-' . ( absint($sdata['frequency']) + absint($cron_frequency) ) . ' minutes')->format('Y-m-d H:i:s');
 
-			$rows_to_phone = $wpdb->get_results(
-				$wpdb->prepare(
-					"SELECT * FROM `" . esc_sql($table_name) . "`
-					WHERE cart_contents != %s
-					AND recovered = %s
-					AND time >= %s
-					AND time <= %s",
-					'',
-					'0',
-					$todate,
-					$fromdate
-				),
-				ARRAY_A
-			);
+			$rows_to_phone = SMSAlert_DB::getCartResults($fromdate,$todate);
 
             if ($rows_to_phone ) { // If we have new rows in the database
 
@@ -1131,17 +1089,7 @@ class SA_Cart_Admin
                         foreach ( $rows_to_phone as $data ) {
                             $last_msg_count = $data['msg_sent'];
                             $total_msg_sent = $last_msg_count + 1;
-                            $wpdb->query(
-                                $wpdb->prepare(
-                                    "UPDATE `" . esc_sql($table_name) . "`
-									SET msg_sent = %d
-									WHERE msg_sent = %d AND
-									session_id = %s",
-                                    $total_msg_sent,
-                                    $last_msg_count,
-                                    $data['session_id']
-                                )
-                            );
+							SMSAlert_DB::sa_cart_update( array( 'msg_sent' => $total_msg_sent ), array( 'session_id' => $data['session_id'], 'msg_sent' => $last_msg_count ) );
                         }
                     } 
                 }
@@ -1209,21 +1157,6 @@ class SA_Cart_Admin
     }
 
     /**
-     * Abandoned cart count function.
-     *
-     * @return int
-     */
-    public static function abandonedCartCount()
-    {
-        global $wpdb;
-        $table_name  = $wpdb->prefix . SA_CART_TABLE_NAME;
-        $total_items =  $wpdb->get_var(
-			"SELECT COUNT(id) FROM `" . esc_sql($table_name) . "`"
-		);
-        return $total_items;
-    }
-
-    /**
      * Total captured abandoned cart count function.
      *
      * @return int
@@ -1246,10 +1179,6 @@ class SA_Cart_Admin
      */
     function clearCartData( $order_id = null )
     {
-
-        global $wpdb;
-        $table_name = $wpdb->prefix . SA_CART_TABLE_NAME;
-
         // If a new Order is added from the WooCommerce admin panel, we must check if WooCommerce session is set. Otherwise we would get a Fatal error.
         if (isset(WC()->session) ) {
 
@@ -1273,17 +1202,7 @@ class SA_Cart_Admin
                     $datas['time']          = sanitize_text_field($current_time);
                 }
 
-                // Cleaning Cart data
-                $wpdb->prepare(
-                    '%s',
-                    $wpdb->update(
-                        $table_name,
-                        $datas,
-                        array( 'session_id' => $cart_session_id ),
-                        array( '%s', '%d', '%s' ),
-                        array( '%s' )
-                    )
-                );
+                SMSAlert_DB::sa_cart_update( $datas, array( 'session_id' => $cart_session_id ) );
             }
         }
     }
@@ -1295,33 +1214,26 @@ class SA_Cart_Admin
      */
     public static function restoreCart()
     {
-        global $wpdb, $woocommerce;
+        global $woocommerce;
 
-        if (empty($_GET['cart']) ) {
-            return;
-        }
+        $hash_id = sanitize_text_field( (string) filter_input( INPUT_GET, 'cart' ) );
 
-        // Processing GET parameter from the link
-        $hash_id = sanitize_text_field(wp_unslash($_GET['cart'])); // Getting and sanitizing GET value from the link
+		if ( '' === $hash_id ) {
+			return;
+		}
         $parts   = explode('-', $hash_id); // Splitting GET value into hash and ID
         $hash    = $parts[0];
         $id      = $parts[1];
-
-        // Retrieve row from the abandoned cart table in order to check if hashes match
-        $main_table = $wpdb->prefix . SA_CART_TABLE_NAME;
-		$row = $wpdb->get_row(
-			$wpdb->prepare(
-				"SELECT id, email, cart_contents, session_id FROM `" . esc_sql($main_table) . "` WHERE id = %d",
-				$id
-			)
-		);
+		
+		$id  = absint( $id );
+		$row = SMSAlert_DB::sa_cart_get_by_id($id);
 
         if (empty($row) ) { // Exit function if no row found
             return;
         }
 
         // Checking if hashes match
-        $row_hash = hash_hmac('md5', $row->email . $row->session_id, CART_ENCRYPTION_KEY); // Building encrypted hash from the row
+        $row_hash = hash_hmac('md5', $row['email'] . $row['session_id'], CART_ENCRYPTION_KEY); // Building encrypted hash from the row
         if (! hash_equals($hash, $row_hash) ) { // If hashes do not match, exit function
             return;
         }
@@ -1330,7 +1242,7 @@ class SA_Cart_Admin
         if ($woocommerce->cart ) { // Checking if WooCommerce has loaded
             $woocommerce->cart->empty_cart();// Removing any products that might have be added in the cart
 
-            $products = @unserialize($row->cart_contents);
+            $products = @unserialize($row['cart_contents']);
             if (! $products ) { // If missing products
                 return;
             }
@@ -1364,7 +1276,7 @@ class SA_Cart_Admin
 
             $public = new SA_Cart_Public(SMSALERT_PLUGIN_NAME_SLUG, SmsAlertConstants::SA_VERSION);
 
-            WC()->session->set('cart_session_id', $row->session_id); // Putting previous customer ID back to WooCommerce session
+            WC()->session->set('cart_session_id', $row['session_id']); // Putting previous customer ID back to WooCommerce session
         }
 
         // Redirecting user to Checkout page
@@ -1486,10 +1398,22 @@ class SA_Admin_Table extends WP_List_Table
      */
     function column_name( $item )
     {
-        $req_page = !empty($_REQUEST['page'])?sanitize_text_field(wp_unslash($_REQUEST['page'])):'';
-        $actions  = array(
-        'delete' => sprintf('<a href="?page=%s&action=delete&id=%s">%s</a>', $req_page, $item['id'], __('Delete', 'sms-alert')),
-        );
+		global $plugin_page;
+		$delete_url = add_query_arg(
+			array(
+				'page'   => $plugin_page,
+				'action' => 'delete',
+				'id'     => absint( $item['id'] ),
+			),
+			admin_url( 'admin.php' )
+		);
+        $actions = array(
+			'delete' => sprintf(
+				'<a href="%s">%s</a>',
+				esc_url( wp_nonce_url( $delete_url, 'delete-' . absint( $item['id'] ) ) ),
+				esc_html__( 'Delete', 'sms-alert' )
+			),
+		);
 
         return sprintf(
             '%s %s %s',
@@ -1723,56 +1647,65 @@ class SA_Admin_Table extends WP_List_Table
      */
     function processBulkAction()
     {
-        global $wpdb;
-        $table_name = $wpdb->prefix . SA_CART_TABLE_NAME; // do not forget about tables prefix
-        $verify = !empty($_REQUEST['_wpnonce'])?wp_verify_nonce(sanitize_text_field(wp_unslash($_REQUEST['_wpnonce'])), 'bulk-' . $this->_args['plural']):false;
-        if ($verify) {           
-            if ('delete' === $this->current_action() ) {
-                $ids = isset($_REQUEST['id']) ? smsalert_sanitize_array(wp_unslash($_REQUEST['id'])) : array();
-                if (! empty($ids) ) {
-                    if (is_array($ids) ) { // Bulk abandoned cart deletion
-                        foreach ( $ids as $key => $id ) {
-                            $wpdb->query(
-                                $wpdb->prepare(
-                                    "DELETE FROM `" . esc_sql($table_name) . "`
-                                WHERE id = %d",
-                                    intval($id)
-                                )
-                            );
-                        }
-                    } else { // Single abandoned cart deletion
-                        $id = $ids;
-                        $wpdb->query(
-                            $wpdb->prepare(
-                                "DELETE FROM `" . esc_sql($table_name) . "`
-                            WHERE id = %d",
-                                intval($id)
-                            )
-                        );
-                    }
-                }
-            }
-        
-            if ('sa_abcart_sendsms' === $this->current_action() ) {
-				$id = isset($_REQUEST['id']) ? smsalert_sanitize_array(wp_unslash($_REQUEST['id'])) : array();
+		$action = $this->current_action();
+		if ( ! in_array( $action, array( 'delete', 'sa_abcart_sendsms' ), true ) ) {
+			return;
+		}
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_die( esc_html__( 'You do not have permission to do this.', 'sms-alert' ), 403 );
+		}
+		
+		$ids = isset( $_REQUEST['id'] ) ? wp_unslash( $_REQUEST['id'] ) : array();
+		$ids = is_array( $ids ) ? $ids : array( $ids );
+		$ids = array_values( array_unique( array_filter( array_map( 'absint', $ids ) ) ) );	
+		if ( empty( $ids ) ) {
+			return;
+		}
+        $nonce = isset( $_REQUEST['_wpnonce'] )
+			? sanitize_text_field( wp_unslash( $_REQUEST['_wpnonce'] ) )
+			: '';
 
-				$id = is_array($id) ? $id : array($id);
-				$id = array_values(array_filter(array_map('absint', $id)));
+		$bulk_nonce_valid = wp_verify_nonce(
+			$nonce,
+			'bulk-' . $this->_args['plural']
+		);
 
-				if (!empty($id)) {
-					wp_safe_redirect(
-						add_query_arg(
-							array(
-								'post_ids' => implode(',', $id),
-								'type'     => 'abandoned_data',
-							),
-							admin_url('admin.php?page=sa-smscampaign')
-						)
-					);
-					exit;
-				}
-			}
-        }
+		$single_nonce_valid = ! empty( $ids[0] ) && wp_verify_nonce(
+			$nonce,
+			'delete-' . $ids[0]
+		);
+
+		if ( ! $nonce || ( ! $bulk_nonce_valid && ! $single_nonce_valid ) ) {
+			return;
+		}
+		
+		if ( 'delete' === $action ) {
+			$count = count($ids);
+			add_settings_error(
+				'smsalert_cart_notices',
+				'cart_deleted',
+				sprintf(
+				    /* translators: %d - number of deleted items */
+					_n('%d item deleted.', '%d items deleted.', $count, 'sms-alert'),
+					$count
+				),
+				'success'
+			);
+			SMSAlert_DB::sa_cart_delete($ids);
+		}
+
+		if ( 'sa_abcart_sendsms' === $action ) {
+			wp_safe_redirect(
+				add_query_arg(
+					array(
+						'post_ids' => implode( ',', $ids ),
+						'type'     => 'abandoned_data',
+					),
+					admin_url( 'admin.php?page=sa-smscampaign' )
+				)
+			);
+			exit;
+		}
     }
 
     /**
@@ -1782,9 +1715,6 @@ class SA_Admin_Table extends WP_List_Table
      */
     function prepareItems()
     {
-        global $wpdb;
-        $table_name = $wpdb->prefix . SA_CART_TABLE_NAME;
-
         $screen = get_current_screen();
         $user   = get_current_user_id();
         $option = $screen->get_option('per_page', 'option');
@@ -1795,18 +1725,17 @@ class SA_Admin_Table extends WP_List_Table
         if (empty($per_page) || $per_page < 1 ) {
             $per_page = $screen->get_option('per_page', 'default');
         }
-
+		
         $columns               = $this->get_columns();
         $hidden                = array();
         $sortable              = $this->get_sortable_columns();
         $this->_column_headers = array( $columns, $hidden, $sortable ); // here we configure table headers, defined in our methods
         $this->processBulkAction(); // process bulk action if any
-        $total_items = $wpdb->get_var("SELECT COUNT(id) FROM `" . esc_sql($table_name) . "` WHERE 1");// will be used in pagination settings
+        $total_items = SMSAlert_DB::abandonedCartCount();// will be used in pagination settings
 
-        // prepare query params, as usual current page, order by and order direction
-        $paged   = isset($_REQUEST['paged']) ? max(0, intval(sanitize_text_field(wp_unslash($_REQUEST['paged']))) - 1) : 0;
+        $paged = max( 0, $this->get_pagenum() - 1 );
         $orderby = ( isset($_REQUEST['orderby']) && in_array($_REQUEST['orderby'], array_keys($this->get_sortable_columns())) ) ? sanitize_text_field(wp_unslash($_REQUEST['orderby'])) : 'time';
-        $order   = ( isset($_REQUEST['order']) && in_array($_REQUEST['order'], array( 'asc', 'desc' )) ) ? sanitize_text_field(wp_unslash($_REQUEST['order'])) : 'desc';
+        $order = isset( $_GET['order'] ) && 'asc' === strtolower( sanitize_key( wp_unslash( $_GET['order'] ) ) ) ? 'ASC' : 'DESC';
 
         // configure pagination
         $this->set_pagination_args(
@@ -1817,22 +1746,7 @@ class SA_Admin_Table extends WP_List_Table
             )
         );
 
-        // define $items array
-        $orderby = sanitize_sql_orderby( $orderby );
-		$order   = ( 'ASC' === strtoupper( $order ) ) ? 'ASC' : 'DESC';
-
-		if ( false === $orderby ) {
-			$orderby = 'id';
-		}
-
-		$this->items = $wpdb->get_results(
-			$wpdb->prepare(
-				"SELECT * FROM `" . esc_sql( $table_name ) . "` WHERE 1 ORDER BY $orderby $order LIMIT %d OFFSET %d",
-				$per_page,
-				$paged * $per_page
-			),
-			ARRAY_A
-		);
+		$this->items = SMSAlert_DB::getAllCarts($orderby,$order,$paged,$per_page);
     }
 }
 ?>
@@ -1875,9 +1789,15 @@ class SA_Cart_Public
      */
     public function __construct( $plugin_name, $version )
     {
-        global $wpdb;
         $this->plugin_name = $plugin_name;
         $this->version     = $version;
+		add_action('rest_api_init', function () {
+			register_rest_route('smsalert/v1', '/ab_cart_save', array(
+				'methods'             => 'POST',
+				'callback'            => array($this, 'saveUserData'),
+				'permission_callback' => '__return_true',
+			));
+		});
     }
 
     /**
@@ -1918,6 +1838,7 @@ class SA_Cart_Public
                 'product_count'     => $cart_content_count,
                 'is_user_logged_in' => $user_logged_in,
                 'ajaxurl'           => admin_url('admin-ajax.php'),
+                'rest_url'           => rest_url('smsalert/v1/ab_cart_save'),
                 );
                 wp_enqueue_script($this->plugin_name . 'exit_intent', SA_MOV_URL . 'js/ab-public-exit-intent.js', array( 'jquery' ), SmsAlertConstants::SA_VERSION, false);
                 wp_localize_script($this->plugin_name . 'exit_intent', 'cart_exit_intent_data', $data); // Sending variable over to JS file
@@ -1947,7 +1868,7 @@ class SA_Cart_Public
         }
         $data = array(
         'is_user_logged_in' => $user_logged_in,
-        'ajaxurl'           => admin_url('admin-ajax.php'),
+		'rest_url'          => rest_url('smsalert/v1/ab_cart_save')
         );
         wp_enqueue_script($this->plugin_name, SA_MOV_URL . 'js/ab-cart-public.js', array( 'jquery' ), SmsAlertConstants::SA_VERSION, false);
         wp_localize_script($this->plugin_name, 'ab_cart_checkout_form_data', $data);
@@ -1958,20 +1879,25 @@ class SA_Cart_Public
      *
      * @return void
      */
-    function saveUserData()
+    function saveUserData(WP_REST_Request $request)
     {
-        // First check if data is being sent and that it is the data we want
-		if (isset($_POST['is_exit_intent']) ) {	
-          check_ajax_referer('smsalert_wp_abcart_nonce', 'smsalert_abcart_nonce');
-		}
-		else{
-		  check_ajax_referer('woocommerce-process_checkout', 'abcart_nonce');
-		}
-        if (isset($_POST['ab_cart_phone']) ) {
-            $plugin_admin = new SA_Cart_Admin(SMSALERT_PLUGIN_NAME_SLUG, SmsAlertConstants::SA_VERSION);
+		$data = $request->get_params();
+        
+        if (isset($data['ab_cart_phone']) ) {
+			if ( function_exists('WC') ) {
+				if ( null === WC()->session ) {
+					WC()->initialize_session();
+				}
 
-            global $wpdb;
-            $table_name = $wpdb->prefix . SA_CART_TABLE_NAME; // do not forget about tables prefix
+				if ( null === WC()->customer ) {
+					WC()->customer = new WC_Customer( get_current_user_id(), true );
+				}
+
+				if ( null === WC()->cart ) {
+					wc_load_cart();
+				}
+			}
+            $plugin_admin = new SA_Cart_Admin(SMSALERT_PLUGIN_NAME_SLUG, SmsAlertConstants::SA_VERSION);
 
             // Retrieving cart array consisting of currency, cart total, time, msg status, session id and products and their quantities
             $cart_data       = $this->read_cart();
@@ -1989,28 +1915,28 @@ class SA_Cart_Public
                 return;
             }
             // Checking if we have values coming from the input fields
-            ( isset($_POST['ab_cart_name']) ) ? $name       = sanitize_text_field(wp_unslash($_POST['ab_cart_name'])) : $name = '';
-            ( isset($_POST['ab_cart_surname']) ) ? $surname = sanitize_text_field(wp_unslash($_POST['ab_cart_surname'])) : $surname = '';
-            ( isset($_POST['ab_cart_phone']) ) ? $phone     = sanitize_text_field(wp_unslash($_POST['ab_cart_phone'])) : $phone = '';
-            ( isset($_POST['ab_cart_country']) ) ? $country = sanitize_text_field(wp_unslash($_POST['ab_cart_country'])) : $country = '';
-            ( isset($_POST['ab_cart_city']) && '' !== sanitize_text_field(wp_unslash($_POST['ab_cart_city'])) ) ? $city = sanitize_text_field(wp_unslash($_POST['ab_cart_city'])) : $city = '';
-            ( isset($_POST['ab_cart_billing_company']) ) ? $company               = sanitize_text_field(wp_unslash($_POST['ab_cart_billing_company'])) : $company = '';
-            ( isset($_POST['ab_cart_billing_address_1']) ) ? $address_1           = sanitize_text_field(wp_unslash($_POST['ab_cart_billing_address_1'])) : $address_1 = '';
-            ( isset($_POST['ab_cart_billing_address_2']) ) ? $address_2           = sanitize_text_field(wp_unslash($_POST['ab_cart_billing_address_2'])) : $address_2 = '';
-            ( isset($_POST['ab_cart_billing_state']) ) ? $state                   = sanitize_text_field(wp_unslash($_POST['ab_cart_billing_state'])) : $state = '';
-            ( isset($_POST['ab_cart_billing_postcode']) ) ? $postcode             = sanitize_text_field(wp_unslash($_POST['ab_cart_billing_postcode'])) : $postcode = '';
-            ( isset($_POST['ab_cart_shipping_first_name']) ) ? $shipping_name     = sanitize_text_field(wp_unslash($_POST['ab_cart_shipping_first_name'])) : $shipping_name = '';
-            ( isset($_POST['ab_cart_shipping_last_name']) ) ? $shipping_surname   = sanitize_text_field(wp_unslash($_POST['ab_cart_shipping_last_name'])) : $shipping_surname = '';
-            ( isset($_POST['ab_cart_shipping_company']) ) ? $shipping_company     = sanitize_text_field(wp_unslash($_POST['ab_cart_shipping_company'])) : $shipping_company = '';
-            ( isset($_POST['ab_cart_shipping_country']) ) ? $shipping_country     = sanitize_text_field(wp_unslash($_POST['ab_cart_shipping_country'])) : $shipping_country = '';
-            ( isset($_POST['ab_cart_shipping_address_1']) ) ? $shipping_address_1 = sanitize_text_field(wp_unslash($_POST['ab_cart_shipping_address_1'])) : $shipping_address_1 = '';
-            ( isset($_POST['ab_cart_shipping_address_2']) ) ? $shipping_address_2 = sanitize_text_field(wp_unslash($_POST['ab_cart_shipping_address_2'])) : $shipping_address_2 = '';
-            ( isset($_POST['ab_cart_shipping_city']) ) ? $shipping_city           = sanitize_text_field(wp_unslash($_POST['ab_cart_shipping_city'])) : $shipping_city = '';
-            ( isset($_POST['ab_cart_shipping_state']) ) ? $shipping_state         = sanitize_text_field(wp_unslash($_POST['ab_cart_shipping_state'])) : $shipping_state = '';
-            ( isset($_POST['ab_cart_shipping_postcode']) ) ? $shipping_postcode   = sanitize_text_field(wp_unslash($_POST['ab_cart_shipping_postcode'])) : $shipping_postcode = '';
-            ( isset($_POST['ab_cart_order_comments']) ) ? $comments               = sanitize_text_field(wp_unslash($_POST['ab_cart_order_comments'])) : $comments = '';
-            ( isset($_POST['ab_cart_create_account']) ) ? $create_account         = sanitize_text_field(wp_unslash($_POST['ab_cart_create_account'])) : $create_account = '';
-            ( isset($_POST['ab_cart_ship_elsewhere']) ) ? $ship_elsewhere         = sanitize_text_field(wp_unslash($_POST['ab_cart_ship_elsewhere'])) : $ship_elsewhere = '';
+            ( isset($data['ab_cart_name']) ) ? $name       = $data['ab_cart_name'] : $name = '';
+            ( isset($data['ab_cart_surname']) ) ? $surname = $data['ab_cart_surname'] : $surname = '';
+            ( isset($data['ab_cart_phone']) ) ? $phone     = $data['ab_cart_phone'] : $phone = '';
+            ( isset($data['ab_cart_country']) ) ? $country = $data['ab_cart_country'] : $country = '';
+            ( isset($data['ab_cart_city']) && '' !== $data['ab_cart_city'] ) ? $city = $data['ab_cart_city'] : $city = '';
+            ( isset($data['ab_cart_billing_company']) ) ? $company               = $data['ab_cart_billing_company'] : $company = '';
+            ( isset($data['ab_cart_billing_address_1']) ) ? $address_1           = $data['ab_cart_billing_address_1'] : $address_1 = '';
+            ( isset($data['ab_cart_billing_address_2']) ) ? $address_2           = $data['ab_cart_billing_address_2'] : $address_2 = '';
+            ( isset($data['ab_cart_billing_state']) ) ? $state                   = $data['ab_cart_billing_state'] : $state = '';
+            ( isset($data['ab_cart_billing_postcode']) ) ? $postcode             = $data['ab_cart_billing_postcode'] : $postcode = '';
+            ( isset($data['ab_cart_shipping_first_name']) ) ? $shipping_name     = $data['ab_cart_shipping_first_name'] : $shipping_name = '';
+            ( isset($data['ab_cart_shipping_last_name']) ) ? $shipping_surname   = $data['ab_cart_shipping_last_name'] : $shipping_surname = '';
+            ( isset($data['ab_cart_shipping_company']) ) ? $shipping_company     = $data['ab_cart_shipping_company'] : $shipping_company = '';
+            ( isset($data['ab_cart_shipping_country']) ) ? $shipping_country     = $data['ab_cart_shipping_country'] : $shipping_country = '';
+            ( isset($data['ab_cart_shipping_address_1']) ) ? $shipping_address_1 = $data['ab_cart_shipping_address_1'] : $shipping_address_1 = '';
+            ( isset($data['ab_cart_shipping_address_2']) ) ? $shipping_address_2 = $data['ab_cart_shipping_address_2'] : $shipping_address_2 = '';
+            ( isset($data['ab_cart_shipping_city']) ) ? $shipping_city           = $data['ab_cart_shipping_city'] : $shipping_city = '';
+            ( isset($data['ab_cart_shipping_state']) ) ? $shipping_state         = $data['ab_cart_shipping_state'] : $shipping_state = '';
+            ( isset($data['ab_cart_shipping_postcode']) ) ? $shipping_postcode   = $data['ab_cart_shipping_postcode'] : $shipping_postcode = '';
+            ( isset($data['ab_cart_order_comments']) ) ? $comments               = $data['ab_cart_order_comments'] : $comments = '';
+            ( isset($data['ab_cart_create_account']) ) ? $create_account         = $data['ab_cart_create_account'] : $create_account = '';
+            ( isset($data['ab_cart_ship_elsewhere']) ) ? $ship_elsewhere         = $data['ab_cart_ship_elsewhere'] : $ship_elsewhere = '';
 
             $phone = SmsAlertUtility::formatNumberForCountryCode($phone);
             $other_fields = array(
@@ -2041,31 +1967,24 @@ class SA_Cart_Public
             $current_session_exist_in_db = $this->current_session_exist_in_db($cart_session_id);
             // If we have already inserted the Users session ID in Session variable and it is not NULL and Current session ID exists in Database we update the abandoned cart row
             if ($current_session_exist_in_db && $cart_session_id !== null ) {
-
                 $msg_sent = 0;
                 // Updating row in the Database where users Session id = same as prevously saved in Session
-                $updated_rows = $wpdb->prepare(
-                    '%s',
-                    $wpdb->update(
-                        $table_name,
-                        array(
-                        'name'          => sanitize_text_field($name),
-                        'surname'       => sanitize_text_field($surname),
-                        'email'         => !empty($_POST['ab_cart_email'])?sanitize_email(wp_unslash($_POST['ab_cart_email'])):'',
-                        'phone'         => filter_var($phone, FILTER_SANITIZE_NUMBER_INT),
-                        'location'      => sanitize_text_field(serialize($location)),
-                        'cart_contents' => serialize($product_array),
-                        'cart_total'    => sanitize_text_field($cart_total),
-                        'currency'      => sanitize_text_field($cart_currency),
-                        'time'          => sanitize_text_field($current_time),
-                        'msg_sent'      => sanitize_text_field($msg_sent),
-                        'other_fields'  => sanitize_text_field(serialize($other_fields)),
-                        ),
-                        array( 'session_id' => $cart_session_id ),
-                        array( '%s', '%s', '%s', '%s', '%s', '%s', '%0.2f', '%s', '%s', '%d', '%s' ),
-                        array( '%s' )
-                    )
-                );
+                $updated_rows = SMSAlert_DB::sa_cart_update(
+					array(
+						'name'          => sanitize_text_field( $name ),
+						'surname'       => sanitize_text_field( $surname ),
+						'email'         => ! empty( $data['ab_cart_email'] ) ? sanitize_email( $data['ab_cart_email'] ) : '',
+						'phone'         => filter_var( $phone, FILTER_SANITIZE_NUMBER_INT ),
+						'location'      => maybe_serialize( $location ),
+						'cart_contents' => maybe_serialize( $product_array ),
+						'cart_total'    => round( (float) $cart_total, 2 ),
+						'currency'      => sanitize_text_field( $cart_currency ),
+						'time'          => sanitize_text_field( $current_time ),
+						'msg_sent'      => absint( $msg_sent ),
+						'other_fields'  => maybe_serialize( $other_fields ),
+					),
+					array( 'session_id' => $cart_session_id )
+				);
 
                 if ($updated_rows ) { // If we have updated at least one row
                           $updated_rows = str_replace("'", '', $updated_rows); // Removing quotes from the number of updated rows
@@ -2076,27 +1995,20 @@ class SA_Cart_Public
                 }
             } elseif ($session_id !== null ) {
                 // Inserting row into Database
-				$wpdb->query(
-					$wpdb->prepare(
-						"INSERT INTO `" . esc_sql($table_name) . "`
-						( name, surname, email, phone, location, cart_contents, cart_total, currency, time, session_id, msg_sent, other_fields )
-						VALUES ( %s, %s, %s, %s, %s, %s, %f, %s, %s, %s, %d, %s )",
-						array(
-							sanitize_text_field( $name ),
-							sanitize_text_field( $surname ),
-							! empty( $_POST['ab_cart_email'] ) ? sanitize_email( wp_unslash( $_POST['ab_cart_email'] ) ) : '',
-							filter_var( $phone, FILTER_SANITIZE_NUMBER_INT ),
-							maybe_serialize( $location ),
-							maybe_serialize( $product_array ),
-							round( (float) $cart_total, 2 ),
-							sanitize_text_field( $cart_currency ),
-							sanitize_text_field( $current_time ),
-							sanitize_text_field( $session_id ),
-							absint( $msg_sent ),
-							maybe_serialize( $other_fields ),
-						)
-					)
-				);
+				SMSAlert_DB::sa_cart_insert( array(
+					'name'          => $name,
+					'surname'       => $surname,
+					'email'         => $data['ab_cart_email'] ?? '',
+					'phone'         => $phone,
+					'location'      => $location,
+					'product_array' => $product_array,
+					'cart_total'    => $cart_total,
+					'cart_currency' => $cart_currency,
+					'current_time'  => $current_time,
+					'session_id'    => $session_id,
+					'msg_sent'      => $msg_sent,
+					'other_fields'  => $other_fields,
+				) );
                 // Storing session_id in WooCommerce session
                 WC()->session->set('cart_session_id', $session_id);
                 $this->increase_captured_abandoned_cart_count(); // Increasing total count of captured abandoned carts
@@ -2114,9 +2026,6 @@ class SA_Cart_Public
     {
         if (is_user_logged_in() ) { // If a user is logged in
             $plugin_admin = new SA_Cart_Admin(SMSALERT_PLUGIN_NAME_SLUG, SmsAlertConstants::SA_VERSION);
-
-            global $wpdb;
-            $table_name = $wpdb->prefix . SA_CART_TABLE_NAME;
 
             // Retrieving cart array consisting of currency, cart total, time, msg status, session id and products and their quantities
             $cart_data       = $this->read_cart();
@@ -2138,14 +2047,7 @@ class SA_Cart_Public
 
             // If we haven't set cart_session_id, then need to check in the database if the current user has got an abandoned cart already
             if ($cart_session_id === null ) {
-                $main_table     = $wpdb->prefix . SA_CART_TABLE_NAME;
-                $abandoned_cart = $wpdb->get_row(
-                    $wpdb->prepare(
-                        "SELECT session_id FROM `" . esc_sql($main_table) . "`
-					WHERE session_id = %d",
-                        get_current_user_id()
-                    )
-                );
+                $abandoned_cart = SMSAlert_DB::sa_cart_get_by_session(get_current_user_id());
             }
 
             $current_session_exist_in_db = $this->current_session_exist_in_db($cart_session_id);
@@ -2154,7 +2056,7 @@ class SA_Cart_Public
 
                 // If the user has got an abandoned cart previously, we set session ID back
                 if (! empty($abandoned_cart) ) {
-                    $session_id = $abandoned_cart->session_id;
+                    $session_id = $abandoned_cart['session_id'];
                     // Storing session_id in WooCommerce session
                     WC()->session->set('cart_session_id', $session_id);
 
@@ -2164,22 +2066,16 @@ class SA_Cart_Public
 
                 // Updating row in the Database where users Session id = same as prevously saved in Session
                 // Updating only Cart related data since the user can change his data only in the Checkout form
-                $updated_rows = $wpdb->prepare(
-                    '%s',
-                    $wpdb->update(
-                        $table_name,
-                        array(
-                            'cart_contents' => serialize($product_array),
-                            'cart_total'    => sanitize_text_field($cart_total),
-                            'currency'      => sanitize_text_field($cart_currency),
-                            'time'          => sanitize_text_field($current_time),
-                            'msg_sent'      => sanitize_text_field($msg_sent),
-                        ),
-                        array( 'session_id' => $session_id ),
-                        array( '%s', '%0.2f', '%s', '%s', '%d' ),
-                        array( '%s' )
-                    )
-                );
+                $updated_rows = SMSAlert_DB::sa_cart_update(
+					array(
+						'cart_contents' => maybe_serialize( $product_array ),
+						'cart_total'    => round( (float) $cart_total, 2 ),
+						'currency'      => sanitize_text_field( $cart_currency ),
+						'time'          => sanitize_text_field( $current_time ),
+						'msg_sent'      => absint( $msg_sent ),
+					),
+					array( 'session_id' => $session_id )
+				);
 
                 if ($updated_rows ) { // If we have updated at least one row
                           $updated_rows = str_replace("'", '', $updated_rows); // Removing quotes from the number of updated rows
@@ -2244,26 +2140,19 @@ class SA_Cart_Public
                 );
 
                 // Inserting row into Database
-				$wpdb->query(
-					$wpdb->prepare(
-						"INSERT INTO `" . esc_sql($table_name) . "`
-						( name, surname, email, phone, location, cart_contents, cart_total, currency, time, session_id, msg_sent )
-						VALUES ( %s, %s, %s, %s, %s, %s, %f, %s, %s, %s, %d )",
-						array(
-							sanitize_text_field( $name ),
-							sanitize_text_field( $surname ),
-							sanitize_email( $email ),
-							filter_var( $phone, FILTER_SANITIZE_NUMBER_INT ),
-							maybe_serialize( $location ),
-							maybe_serialize( $product_array ),
-							round( (float) $cart_total, 2 ),
-							sanitize_text_field( $cart_currency ),
-							sanitize_text_field( $current_time ),
-							sanitize_text_field( $session_id ),
-							absint( $msg_sent ),
-						)
-					)
-				);
+				SMSAlert_DB::sa_cart_insert( array(
+					'name'          => $name,
+					'surname'       => $surname,
+					'email'         => $email,
+					'phone'         => $phone,
+					'location'      => $location,
+					'product_array' => $product_array,
+					'cart_total'    => $cart_total,
+					'cart_currency' => $cart_currency,
+					'current_time'  => $current_time,
+					'session_id'    => $session_id,
+					'msg_sent'      => $msg_sent,
+				) );
                 // Storing session_id in WooCommerce session
                 WC()->session->set('cart_session_id', $session_id);
 
@@ -2285,8 +2174,6 @@ class SA_Cart_Public
             $cart_session_id = WC()->session->get('cart_session_id');
             if ($cart_session_id !== null ) {
 
-                global $wpdb;
-                $table_name    = $wpdb->prefix . SA_CART_TABLE_NAME;
                 $cart_data     = $this->read_cart();
                 $product_array = $cart_data['product_array'];
                 $cart_total    = $cart_data['cart_total'];
@@ -2301,22 +2188,16 @@ class SA_Cart_Public
                 }
 
                 // Updating row in the Database where users Session id = same as prevously saved in Session
-                $wpdb->prepare(
-                    '%s',
-                    $wpdb->update(
-                        $table_name,
-                        array(
-                        'cart_contents' => serialize($product_array),
-                        'cart_total'    => sanitize_text_field($cart_total),
-                        'currency'      => sanitize_text_field($cart_currency),
-                        'time'          => sanitize_text_field($current_time),
-                        'msg_sent'      => sanitize_text_field($msg_sent),
-                        ),
-                        array( 'session_id' => $cart_session_id ),
-                        array( '%s', '%0.2f', '%s', '%s', '%d' ),
-                        array( '%s' )
-                    )
-                );
+                SMSAlert_DB::sa_cart_update(
+					array(
+						'cart_contents' => maybe_serialize( $product_array ),
+						'cart_total'    => round( (float) $cart_total, 2 ),
+						'currency'      => sanitize_text_field( $cart_currency ),
+						'time'          => sanitize_text_field( $current_time ),
+						'msg_sent'      => absint( $msg_sent ),
+					),
+					array( 'session_id' => $cart_session_id )
+				);
             }
         }
     }
@@ -2330,24 +2211,11 @@ class SA_Cart_Public
      */
     function current_session_exist_in_db( $cart_session_id )
     {
-        // If we have saved the abandoned cart in session variable
-        if ($cart_session_id !== null ) {
-            global $wpdb;
-            $main_table = $wpdb->prefix . SA_CART_TABLE_NAME;
+        if ( null === $cart_session_id || '' === $cart_session_id ) {
+			return false;
+		}
 
-            // Checking if we have this abandoned cart in our database already
-            return $result = $wpdb->get_var(
-                $wpdb->prepare(
-                    "SELECT session_id
-				FROM `" . esc_sql($main_table) . "`
-				WHERE session_id = %s",
-                    $cart_session_id
-                )
-            );
-
-        } else {
-            return false;
-        }
+		return SMSAlert_DB::sa_cart_get_by_session($cart_session_id);
     }
 
     /**
@@ -2362,19 +2230,11 @@ class SA_Cart_Public
             $session_id = WC()->session->get_customer_id();
 
             if (WC()->session->get('cart_session_id') !== null && WC()->session->get('cart_session_id') !== $session_id ) { // If session is set and it is different from the one that currently is assigned to the customer
-
-                global $wpdb;
-                $main_table = $wpdb->prefix . SA_CART_TABLE_NAME;
-
                 // Updating session ID to match the one of a logged in user
-                $wpdb->prepare(
-                    '%s',
-                    $wpdb->update(
-                        $main_table,
-                        array( 'session_id' => $session_id ),
-                        array( 'session_id' => WC()->session->get('cart_session_id') )
-                    )
-                );
+                SMSAlert_DB::sa_cart_update(
+					array( 'session_id' => $session_id ),
+					array( 'session_id' => WC()->session->get( 'cart_session_id' ) )
+				);
 
                 WC()->session->set('cart_session_id', $session_id);
 
@@ -2394,22 +2254,14 @@ class SA_Cart_Public
      *
      * @return void
      */
-    private function delete_duplicate_carts( $cart_session_id, $duplicate_count )
+    public function delete_duplicate_carts( $cart_session_id, $duplicate_count )
     {
-        global $wpdb;
-        $table_name = $wpdb->prefix . SA_CART_TABLE_NAME;
-
-        $duplicate_rows = $wpdb->query(
-            $wpdb->prepare(
-                "DELETE FROM `" . esc_sql($table_name) . "`
-				WHERE session_id = %s
-				ORDER BY %s DESC
-				LIMIT %d",
-                $cart_session_id,
-                'id',
-                $duplicate_count - 1
-            )
-        );
+        $rows = SMSAlert_DB::sa_cart_get_by_session( $cart_session_id);
+		if ( count( $rows ) < 2 ) {
+			return 0;
+		}
+		array_shift( $rows ); 
+		return SMSAlert_DB::sa_cart_delete(wp_list_pluck( $rows, 'id' ));
     }
 
     /**
@@ -2421,67 +2273,57 @@ class SA_Cart_Public
     {
         global $woocommerce;
 
-        global $wpdb;
-        $table_name = $wpdb->prefix . SA_CART_TABLE_NAME;
-
         // Retrieving cart total value and currency
-        $cart_total    = WC()->cart->total;
+		WC()->cart->calculate_totals();
+        $cart_total    = WC()->cart->get_total('edit');
+        //$cart_total    = WC()->cart->total;
         $cart_currency = get_woocommerce_currency();
         $current_time  = current_time('mysql', false); // Retrieving current time
 
         // Set the value that msg has not been sent
         // $msg_sent = 0;
         $cart_session_id = WC()->session->get('cart_session_id');
-        $msg_sent = $wpdb->get_var(
-			$wpdb->prepare(
-				"SELECT msg_sent FROM `" . esc_sql($table_name) . "` WHERE session_id = %s",
-				$cart_session_id
-			)
-		);
 
-        $row = $wpdb->get_row(
-            $wpdb->prepare(
-                "SELECT cart_contents,time FROM `" . esc_sql($table_name) . "`
-			WHERE session_id = %s",
-                $cart_session_id
-            )
-        );
+		$row = array();
+		if ( null !== $cart_session_id && '' !== $cart_session_id ) {
+			$row = SMSAlert_DB::sa_cart_get_by_session($cart_session_id);
+		}
+
+		$msg_sent = isset( $row['msg_sent'] ) ? (int) $row['msg_sent'] : 0;
 
         // Retrieving customer ID from WooCommerce sessions variable in order to use it as a session_id value
         $session_id = WC()->session->get_customer_id();
 
         // Retrieving cart
-        $products      = $woocommerce->cart->cart_contents;
+        $products      = WC()->cart->get_cart();
         $product_array = array();
 
         foreach ( $products as $product => $values ) {
-            $item = wc_get_product($values['data']->get_id());
+			$item = $values['data'];
 
-            $product_title           = $item->get_title();
-            $product_quantity        = $values['quantity'];
-            $product_variation_price = $values['line_total'];
+			$product_title           = $item->get_title();
+			$product_quantity        = $values['quantity'];
+			$product_variation_price = $values['line_total'];
 
-            // Handling product variations
-            if ($values['variation_id'] ) { // If user has chosen a variation
-                $single_variation = new WC_Product_Variation($values['variation_id']);
+			// Handling product variations
+			if ( ! empty($values['variation_id']) ) {
+				$single_variation = new WC_Product_Variation($values['variation_id']);
 
-                // Handling variable product title output with attributes
-                $product_attributes   = $this->attributeSlugToTitle($single_variation->get_variation_attributes());
-                $product_variation_id = $values['variation_id'];
-            } else {
-                $product_attributes   = false;
-                $product_variation_id = '';
-            }
+				$product_attributes   = $this->attributeSlugToTitle($single_variation->get_variation_attributes());
+				$product_variation_id = $values['variation_id'];
+			} else {
+				$product_attributes   = '';
+				$product_variation_id = '';
+			}
 
-            // Inserting Product title, Variation and Quantity into array
-            $product_array[] = array(
-             'product_title'           => $product_title . $product_attributes,
-             'quantity'                => $product_quantity,
-             'product_id'              => $values['product_id'],
-             'product_variation_id'    => $product_variation_id,
-             'product_variation_price' => $product_variation_price,
-            );
-        }
+			$product_array[] = array(
+				'product_title'           => $product_title . $product_attributes,
+				'quantity'                => $product_quantity,
+				'product_id'              => $values['product_id'],
+				'product_variation_id'    => $product_variation_id,
+				'product_variation_price' => $product_variation_price,
+			);
+		}
 
         $results_array = array(
         'cart_total'    => $cart_total,
@@ -2492,12 +2334,12 @@ class SA_Cart_Public
         'product_array' => $product_array,
         );
 
-        $tbl_cart_content = ( ! empty($row->cart_contents) ) ? (array) unserialize($row->cart_contents) : '';
-        if ($tbl_cart_content === $product_array ) {
-            $results_array['current_time'] = $row->time;
-        } else {
-            $results_array['current_time'] = $current_time;
-        }
+        $tbl_cart_content = ! empty( $row['cart_contents'] ) ? (array) maybe_unserialize( $row['cart_contents'] ) : array();
+		if ( ! empty( $row['time'] ) && $tbl_cart_content === $product_array ) {
+			$results_array['current_time'] = $row['time'];
+		} else {
+			$results_array['current_time'] = $current_time;
+		}
         return $results_array;
     }
 
@@ -2568,99 +2410,88 @@ class SA_Cart_Public
      *
      * @return array
      */
-    public function restoreInputData( $fields = array() )
-    {
-        $wc_session = WC()->session;
+    
+	public function restoreInputData($value, $input)
+	{
+		if (!empty($value)) {
+			return $value;
+		}
 
-        if ($wc_session == null ) {
-            return $fields;
-        }
+		$wc_session = WC()->session;
 
-        global $wpdb;
+		if ($wc_session == null) {
+			return $value;
+		}
 
-        $table_name      = $wpdb->prefix . SA_CART_TABLE_NAME;
-        $cart_session_id = $wc_session->get('cart_session_id'); // Retrieving current session ID from WooCommerce Session
+		$cart_session_id = $wc_session->get('cart_session_id');
 
-        if (!$this->current_session_exist_in_db($cart_session_id)) {
-            return $fields;
-        }
-        
-        // Retrieve a single row with current customer ID
-        $row = $wpdb->get_row(
-            $wpdb->prepare(
-                "SELECT * FROM `" . esc_sql($table_name) . "`
-			WHERE session_id = %s",
-                $cart_session_id
-            )
-        );
+		if (!$this->current_session_exist_in_db($cart_session_id)) {
+			return $value;
+		}
 
-        if ($row ) { // If we have a user with such session ID in the database
+		// Retrieve a single row with current customer ID.
+		$row = SMSAlert_DB::sa_cart_get_by_session($cart_session_id);
 
-            $other_fields = @unserialize($row->other_fields);
+		if (!$row) {
+			return $value;
+		}
 
-            if (is_serialized($row->location) ) { // Since version 6.8
-                $location_data = unserialize($row->location);
-                $country       = $location_data['country'];
-                $city          = $location_data['city'];
-                $postcode      = $location_data['postcode'];
+		$other_fields = maybe_unserialize($row['other_fields']);
 
-            } else {
-                $parts = explode(',', $row->location); // Splits the Location field into parts where there are commas
-                if (count($parts) > 1 ) {
-                    $country = $parts[0];
-                    $city    = trim($parts[1]); // Trim removes white space before and after the string
-                } else {
-                    $country = $parts[0];
-                    $city    = '';
-                }
+		if (is_serialized($row['location'])) {
+			$location_data = maybe_unserialize($row['location']);
 
-                $postcode = '';
-                if (isset($other_fields['ab_cart_billing_postcode']) ) {
-                    $postcode = $other_fields['ab_cart_billing_postcode'];
-                }
-            }
+			$country  = isset($location_data['country']) ? $location_data['country'] : '';
+			$city     = isset($location_data['city']) ? $location_data['city'] : '';
+			$postcode = isset($location_data['postcode']) ? $location_data['postcode'] : '';
 
-            ( empty($_POST['billing_first_name']) ) ? $_POST['billing_first_name'] = $row->name : '';
-            ( empty($_POST['billing_last_name']) ) ? $_POST['billing_last_name']   = $row->surname : '';
-            ( empty($_POST['billing_country']) ) ? $_POST['billing_country']       = $country : '';
-            ( empty($_POST['billing_city']) ) ? $_POST['billing_city']             = $city : '';
-            ( empty($_POST['billing_phone']) ) ? $_POST['billing_phone']           = $row->phone : '';
-            ( empty($_POST['billing_email']) ) ? $_POST['billing_email']           = $row->email : '';
-            ( empty($_POST['billing_postcode']) ) ? $_POST['billing_postcode']     = $postcode : '';
+		} else {
+			$parts   = explode(',', $row['location']);
+			$country = $parts[0];
+			$city    = isset($parts[1]) ? trim($parts[1]) : '';
 
-            if ($other_fields ) {
-                ( empty($_POST['billing_company']) ) ? $_POST['billing_company']         = $other_fields['ab_cart_billing_company'] : '';
-                ( empty($_POST['billing_address_1']) ) ? $_POST['billing_address_1']     = $other_fields['ab_cart_billing_address_1'] : '';
-                ( empty($_POST['billing_address_2']) ) ? $_POST['billing_address_2']     = $other_fields['ab_cart_billing_address_2'] : '';
-                ( empty($_POST['billing_state']) ) ? $_POST['billing_state']             = $other_fields['ab_cart_billing_state'] : '';
-                ( empty($_POST['shipping_first_name']) ) ? $_POST['shipping_first_name'] = $other_fields['ab_cart_shipping_first_name'] : '';
-                ( empty($_POST['shipping_last_name']) ) ? $_POST['shipping_last_name']   = $other_fields['ab_cart_shipping_last_name'] : '';
-                ( empty($_POST['shipping_company']) ) ? $_POST['shipping_company']       = $other_fields['ab_cart_shipping_company'] : '';
-                ( empty($_POST['shipping_country']) ) ? $_POST['shipping_country']       = $other_fields['ab_cart_shipping_country'] : '';
-                ( empty($_POST['shipping_address_1']) ) ? $_POST['shipping_address_1']   = $other_fields['ab_cart_shipping_address_1'] : '';
-                ( empty($_POST['shipping_address_2']) ) ? $_POST['shipping_address_2']   = $other_fields['ab_cart_shipping_address_2'] : '';
-                ( empty($_POST['shipping_city']) ) ? $_POST['shipping_city']             = $other_fields['ab_cart_shipping_city'] : '';
-                ( empty($_POST['shipping_state']) ) ? $_POST['shipping_state']           = $other_fields['ab_cart_shipping_state'] : '';
-                ( empty($_POST['shipping_postcode']) ) ? $_POST['shipping_postcode']     = $other_fields['ab_cart_shipping_postcode'] : '';
-                ( empty($_POST['order_comments']) ) ? $_POST['order_comments']           = $other_fields['ab_cart_order_comments'] : '';
-            }
+			$postcode = isset($other_fields['ab_cart_billing_postcode'])
+				? $other_fields['ab_cart_billing_postcode']
+				: '';
+		}
 
-            // Checking if Create account should be checked or not
-            if (isset($other_fields['ab_cart_create_account']) ) {
-                if ($other_fields['ab_cart_create_account'] ) {
-                    add_filter('woocommerce_create_account_default_checked', '__return_true');
-                }
-            }
+		$checkout_fields = array(
+			'billing_first_name' => $row['name'],
+			'billing_last_name'  => $row['surname'],
+			'billing_country'    => $country,
+			'billing_city'       => $city,
+			'billing_phone'      => $row['phone'],
+			'billing_email'      => $row['email'],
+			'billing_postcode'   => $postcode,
+		);
 
-            // Checking if Ship to a different location must be checked or not
-            if (isset($other_fields['ab_cart_ship_elsewhere']) ) {
-                if ($other_fields['ab_cart_ship_elsewhere'] ) {
-                    add_filter('woocommerce_ship_to_different_address_checked', '__return_true');
-                }
-            }
-        }
-        return $fields;
-    }
+		if (is_array($other_fields)) {
+			foreach ($other_fields as $key => $field_value) {
+
+				if (strpos($key, 'ab_cart_billing_') === 0) {
+					$checkout_fields[str_replace('ab_cart_', '', $key)] = $field_value;
+
+				} elseif (strpos($key, 'ab_cart_shipping_') === 0) {
+					$checkout_fields[str_replace('ab_cart_', '', $key)] = $field_value;
+
+				} elseif ('ab_cart_order_comments' === $key) {
+					$checkout_fields['order_comments'] = $field_value;
+				}
+			}
+
+			// Checking if Create account should be checked.
+			if (!empty($other_fields['ab_cart_create_account'])) {
+				add_filter('woocommerce_create_account_default_checked', '__return_true');
+			}
+
+			// Checking if Ship to a different location must be checked.
+			if (!empty($other_fields['ab_cart_ship_elsewhere'])) {
+				add_filter('woocommerce_ship_to_different_address_checked', '__return_true');
+			}
+		}
+
+		return isset($checkout_fields[$input]) ? $checkout_fields[$input] : $value;
+	}
 
     /**
      * Increase captured abandoned cart count function.
@@ -2699,7 +2530,7 @@ class SA_Cart_Public
      */
     function displayExitIntentForm()
     {
-        $cart_insert = isset($_POST['cart_insert']) ? sanitize_text_field(wp_unslash($_POST['cart_insert'])) : false;
+        $cart_insert = wp_doing_ajax();
         if (! $this->exitIntentEnabled() || ! WC()->cart ) { // If Exit Intent disabled or WooCommerce cart does not exist
             return;
         }
@@ -2742,16 +2573,11 @@ class SA_Cart_Public
      */
     function buildExitIntentOutput( $current_user_is_admin )
     {
-        global $wpdb;
-        $table_name      = $wpdb->prefix . SA_CART_TABLE_NAME;
-        $cart_session_id = WC()->session->get('cart_session_id'); 
-        $row = $wpdb->get_row(
-            $wpdb->prepare(
-                "SELECT * FROM `" . esc_sql($table_name) . "`
-			WHERE session_id = %s",
-                $cart_session_id
-            )
-        );
+        $cart_session_id = WC()->session->get( 'cart_session_id' );
+		$row = array();
+		if ( null !== $cart_session_id && '' !== $cart_session_id ) {
+			$row = SMSAlert_DB::sa_cart_get_by_session( $cart_session_id);
+		}
 
         if ($row && ! $current_user_is_admin ) { // Exit if Abandoned Cart already saved and the current user is not admin
             return;
@@ -2764,13 +2590,7 @@ class SA_Cart_Public
                 'inverse_color'      => '#000000'
                 )
         );
-        
-        if (isset($_POST['cart_insert']) ) {
-            $output = $exit_intent_html;
-            die();
-        } else {
-            return $exit_intent_html;
-        }
+        return $exit_intent_html;
     }
 
     /**

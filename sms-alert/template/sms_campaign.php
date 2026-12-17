@@ -75,16 +75,10 @@ if (! empty($post_ids) ) {
             '[store_name]'      => 'Store Name',
             '[shop_url]'        => 'Shop Url',
             );
-            global $wpdb;
-            $smsalert_results = $wpdb->get_row($wpdb->prepare(
-				"SELECT P.post_title, P.post_status, P.post_content, PM.meta_value
-				 FROM {$wpdb->prefix}posts AS P
-				 INNER JOIN {$wpdb->prefix}postmeta AS PM 
-					ON P.ID = PM.post_id
-				 WHERE P.ID = %d",
-				$post_id
-			), ARRAY_A);
-            $smsalert_phone[] = $smsalert_results['post_title'];
+            $post = get_post($post_id);
+			if ($post) {
+              $smsalert_phone[] = $post->post_title;
+			}
         } 
     }
     $smsalert_phone_data = implode(',', $smsalert_phone);

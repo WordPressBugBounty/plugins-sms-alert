@@ -40,9 +40,14 @@ class Shortcode
             add_shortcode('sa_loginwithotp', array( $this, 'addSaLoginwithotp' ), 100);
             add_shortcode('sa_signupwithmobile', array( $this, 'addSaSignupwithmobile' ), 100);
             add_shortcode('sa_subscribe', array($this, 'addSaSubscribe'), 100);
-            add_action('wp_ajax_save_subscribe', array( $this, 'saveSubscribeData' ));
-            add_action('wp_ajax_nopriv_save_subscribe', array( $this, 'saveSubscribeData' ));
             add_action('sa_addTabs', array( $this, 'addTabs' ), 100);
+			add_action('rest_api_init', function () {
+			register_rest_route('smsalert/v1', '/save_subscribe', array(
+				'methods'             => 'POST',
+				'callback'            => array($this, 'saveSubscribeData'),
+				'permission_callback' => '__return_true',
+			));
+		});
         }
     }
     
@@ -112,26 +117,48 @@ class Shortcode
                 <div class='sasub_output'></div>			   
 		</form>";
         
-        $inline_script = "document.addEventListener('DOMContentLoaded', function() {jQuery('#sa_subscribe').click(function(){
-		var name=jQuery('#sa_name').val();
-		var mobile = jQuery('[name=sa_mobile]:hidden').val()?jQuery('[name=sa_mobile]:hidden').val():jQuery('[name=sa_mobile]').val();
-		var grp_name=jQuery('#sa_grp_name').val();
-		jQuery(this).val('Please Wait...').attr('disabled',true);
-		jQuery.ajax({
-			url: '".esc_url(admin_url('admin-ajax.php'))."',
-			type: 'POST',
-			data:'action=save_subscribe&name='+name+'&mobile='+mobile+'&grp_name='+grp_name,
-			success: function(data){			
-					jQuery('.sasub_output').html(data);
-					jQuery('#sa_subscribe').val('Subscribe').attr('disabled',false);
-					jQuery('#sa-subscribe-form').trigger('reset');
-			}
-		})	
+       
+$inline_script = "document.addEventListener('DOMContentLoaded', function() {
+    jQuery('#sa_subscribe').click(function(e) {
+        e.preventDefault();
+
+        var name = jQuery('#sa_name').val();
+        var mobile = jQuery('[name=sa_mobile]:hidden').val() ? jQuery('[name=sa_mobile]:hidden').val() : jQuery('[name=sa_mobile]').val();
+        var grp_name = jQuery('#sa_grp_name').val();
+
+        jQuery(this).val('Please Wait...').attr('disabled', true);
+
+        jQuery.ajax({
+            url: '".esc_url(rest_url('smsalert/v1/save_subscribe'))."',
+            type: 'POST',
+            data: {
+                name: name,
+                mobile: mobile,
+                grp_name: grp_name
+            },
+            success: function(resp) {
+                var resp_html = '';
+                var data =  jQuery.parseJSON(resp); 
+                if (data.status == 'success') {
+                    resp_html = '<div class=\"sastock_output\" style=\"color: #fff; background-color: green; padding: 10px; border-radius: 4px; margin-bottom: 10px;\">You have subscribed successfully.</div>';
+                } else {
+                    resp_html = '<div class=\"sastock_output\" style=\"color: #fff; background-color: red; padding: 10px; border-radius: 4px; margin-bottom: 10px;\">' + data.description + '</div>';
+                }
+
+                jQuery('.sasub_output').html(resp_html);
+                jQuery('#sa_subscribe').val('Subscribe').attr('disabled', false);
+                jQuery('#sa-subscribe-form').trigger('reset');
+            },
+            error: function() {
+                jQuery('.sasub_output').html('Something went wrong. Please try again.');
+                jQuery('#sa_subscribe').val('Subscribe').attr('disabled', false);
+            }
         });
-        });
-		";
+    });
+});";
+
         if (! wp_script_is('sainlinescript-handle-footer', 'enqueued') ) {
-               wp_register_script('sainlinescript-handle-footer', '', [], '', true);
+               wp_register_script('sainlinescript-handle-footer', '', [], SmsAlertConstants::SA_VERSION, true);
                wp_enqueue_script('sainlinescript-handle-footer');
         }        
         wp_add_inline_script("sainlinescript-handle-footer", $inline_script);
@@ -143,19 +170,13 @@ class Shortcode
      *
      * @return string
      */
-    function saveSubscribeData()
+    function saveSubscribeData(WP_REST_Request $request)
     {
-        $grp_name = !empty($_POST['grp_name'])?sanitize_text_field(wp_unslash($_POST['grp_name'])):'';
-        $datas[] = array('person_name'=>!empty($_POST['name'])?sanitize_text_field(wp_unslash($_POST['name'])):'','number'=>!empty($_POST['mobile'])?sanitize_text_field(wp_unslash($_POST['mobile'])):'');
+		$data = $request->get_params();
+        $grp_name = !empty($data['grp_name'])?sanitize_text_field(wp_unslash($data['grp_name'])):'';
+        $datas[] = array('person_name'=>!empty($data['name'])?sanitize_text_field(wp_unslash($data['name'])):'','number'=>!empty($data['mobile'])?sanitize_text_field(wp_unslash($data['mobile'])):'');
         $response = SmsAlertcURLOTP::createContact($datas, $grp_name);
-        $response = json_decode($response, true);
-        if ($response['status']=='success') {
-            echo "<div class='sastock_output' style='color: rgb(255, 255, 255); background-color: green; padding: 10px; border-radius: 4px; margin-bottom: 10px;'>You have subscribed successfully.</div>";
-        } else {
-            $error = !is_array($response['description'])?$response['description']:$response['description']['desc'];
-            echo '<div class="sastock_output" style="color: rgb(255, 255, 255); background-color: red; padding: 10px; border-radius: 4px; margin-bottom: 10px;">'.esc_html($error).'</div>';
-        }
-        die();
+		return rest_ensure_response($response);
     }
 
     /**
@@ -189,7 +210,7 @@ class Shortcode
 		);
         echo '<form class="sa-lwo-form sa_loginwithotp-form '.esc_attr($unique_class).'" method="post" action="' . esc_url($action_url).'">';
 		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Template generates the login form HTML.
-        get_smsalert_template('template/login-with-otp-form.php', array('label_field'=>$label_field, 'placeholder_field'=>$placeholder_field, 'button_field'=>$button_field, 'redirect_url'=>$redirect_url));
+        smsalert_get_template('template/login-with-otp-form.php', array('label_field'=>$label_field, 'placeholder_field'=>$placeholder_field, 'button_field'=>$button_field, 'redirect_url'=>$redirect_url));
         echo wp_kses(
 			wp_nonce_field('smsalert_wp_loginwithotp_nonce', 'smsalert_loginwithotp_nonce', true, false),
 			array(
@@ -207,14 +228,14 @@ class Shortcode
         setTimeout(function() {
             if (jQuery(".modal.smsalertModal").length==0)    
             {            
-            var popup = \''.str_replace(array("\n","\r","\r\n"), "", (get_smsalert_template("template/otp-popup.php", array(), true))).'\';
+            var popup = \''.str_replace(array("\n","\r","\r\n"), "", (smsalert_get_template("template/otp-popup.php", array(), true))).'\';
             jQuery("body").append(popup);
             }
         }, 200);
 		});
         ';        
         if (! wp_script_is('sainlinescript-handle-footer', 'enqueued') ) {
-               wp_register_script('sainlinescript-handle-footer', '', [], '', true);
+               wp_register_script('sainlinescript-handle-footer', '', [], SmsAlertConstants::SA_VERSION, true);
                wp_enqueue_script('sainlinescript-handle-footer');
         }        
         wp_add_inline_script("sainlinescript-handle-footer", $otp_modal);    
@@ -252,7 +273,7 @@ class Shortcode
 		);
         echo '<form class="sa-lwo-form sa-signupwithotp-form '.esc_attr($unique_class).'" method="post" action="' . esc_url($action_url).'">';
 		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Template generates the signup form HTML.
-        get_smsalert_template('template/sign-with-mobile-form.php', array('label_field'=>$label_field, 'placeholder_field'=>$placeholder_field, 'button_field'=>$button_field, 'redirect_url'=>$redirect_url));
+        smsalert_get_template('template/sign-with-mobile-form.php', array('label_field'=>$label_field, 'placeholder_field'=>$placeholder_field, 'button_field'=>$button_field, 'redirect_url'=>$redirect_url));
 		echo wp_kses(
 			wp_nonce_field('smsalert_wp_signupwithmobile_nonce', 'smsalert_signupwithmobile_nonce', true, false),
 			array(
@@ -270,14 +291,14 @@ class Shortcode
         setTimeout(function() {
             if (jQuery(".modal.smsalertModal").length==0)    
             {            
-            var popup = \''.str_replace(array("\n","\r","\r\n"), "", (get_smsalert_template("template/otp-popup.php", array(), true))).'\';
+            var popup = \''.str_replace(array("\n","\r","\r\n"), "", (smsalert_get_template("template/otp-popup.php", array(), true))).'\';
             jQuery("body").append(popup);
             }
         }, 200);
 	   });
         ';        
         if (! wp_script_is('sainlinescript-handle-footer', 'enqueued') ) {
-               wp_register_script('sainlinescript-handle-footer', '', [], '', true);
+               wp_register_script('sainlinescript-handle-footer', '', [], SmsAlertConstants::SA_VERSION, true);
                wp_enqueue_script('sainlinescript-handle-footer');
         }        
         wp_add_inline_script("sainlinescript-handle-footer", $otp_modal);  

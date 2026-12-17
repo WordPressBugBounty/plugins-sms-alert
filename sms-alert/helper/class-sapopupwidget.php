@@ -35,9 +35,9 @@ if (!defined('ABSPATH')) {
  * @author   SMS Alert <support@cozyvision.com>
  * @license  URI: http://www.gnu.org/licenses/gpl-2.0.html
  * @link     https://www.smsalert.co.in/
- * SAPopupWidget class
+ * SMSAlertPopupWidget class
  */
-class SAPopupWidget extends Widget_Base
+class SMSAlertPopupWidget extends Widget_Base
 {
     
     /**
@@ -312,8 +312,7 @@ class SAPopupWidget extends Widget_Base
                 'name'     => 'form_container_background',
                 'label'    => __('Background', 'sms-alert'),
                 'types'    => ['classic'],
-                'selector' => '{{WRAPPER}} .smsalertmodal-widget-wrapper .modal-content',
-                'exclude' => ['image'],        
+                'selector' => '{{WRAPPER}} .smsalertmodal-widget-wrapper .modal-content'        
             ]
         );   
         
@@ -321,8 +320,7 @@ class SAPopupWidget extends Widget_Base
             Group_Control_Border::get_type(),
             [
                 'name'     => 'form_container_border',
-                'selector' => '{{WRAPPER}} .smsalertmodal-widget-wrapper .modal-content',
-            'exclude' => ['Width'],
+                'selector' => '{{WRAPPER}} .smsalertmodal-widget-wrapper .modal-content'
             ]
         );
         $this->add_control(

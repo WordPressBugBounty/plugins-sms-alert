@@ -510,21 +510,8 @@ class SAraffleTicket
     public function replaceTokenWcTemplates( $sms_data, $order_id )
     {
 		
-        if (is_plugin_active('raffle-ticket-generator/raffle-ticket-generator.php') ) {
-			global $wpdb;
-			$table_name   = $wpdb->prefix . 'wooraffle_tickets_customer_to_tickets';
-			$raffledatas  = $wpdb->get_results(
-				$wpdb->prepare(
-					"SELECT *
-					FROM `" . esc_sql($table_name) . "`
-					WHERE order_id = %d",
-					$order_id
-				)
-			);		
-			$ticketnumber = array();
-			foreach ( $raffledatas as $rafflevalues ) {
-				$ticketnumber[] =$rafflevalues->ticket_number;
-			}
+        if (is_plugin_active('raffle-ticket-generator/raffle-ticket-generator.php') && function_exists( 'rtgb_order_tickets' ) ) {
+			$ticketnumber = rtgb_order_tickets( $order_id );	
 			$sms_data['sms_body'] = str_replace('[ticket_number]', implode(" , ", $ticketnumber), $sms_data['sms_body']);
        }
         return $sms_data;
@@ -1325,62 +1312,29 @@ if (is_plugin_active('booking/wpdev-booking.php') || is_plugin_active('woocommer
  */
 class SAReminderlist
 {
-    /**
-     * Reminder cart count function.
-     *
-     * @return int
-     */
-    public static function reminderCartCount()
-    {
-            global $wpdb;
-        $source=isset($_REQUEST['source'])?sanitize_text_field(wp_unslash($_REQUEST['source'])):'';
-            $table_name  = $wpdb->prefix . 'smsalert_booking_reminder';
-            $total_items = $wpdb->get_var(
-				$wpdb->prepare(
-					"SELECT COUNT(id) FROM `" . esc_sql($table_name) . "` WHERE source = %s",
-					$source
-				)
-			);
-            return $total_items;
-    }
-         /**
-          * Display page function.
-          *
-          * @return void
-          */
+	 /**
+	  * Display page function.
+	  *
+	  * @return void
+	  */
     public static function display_page()
     {
 		if (! class_exists('SA_Admin_Reminder_Table') ) {
 			return;
 		}
-            global $wpdb, $pagenow;
-            $table_name = $wpdb->prefix . 'smsalert_booking_reminder';
             $wp_list_table = new SA_Admin_Reminder_Table();
             $source=isset($_REQUEST['source'])?sanitize_text_field(wp_unslash($_REQUEST['source'])):'';
             $wp_list_table->prepareItems($source);
-                
+            global $pagenow,$plugin_page;    
             // Output table contents
-            $deleted = false;
-        if ('delete' === $wp_list_table->current_action() ) {
-            if (!empty($_REQUEST['id']) && is_array($_REQUEST['id']) ) { // If deleting multiple lines from table
-                $deleted_row_count = count(wp_unslash($_REQUEST['id']));
-            } else { // If a single row is deleted
-                    $deleted_row_count = 1;
-            }
-                $deleted = true;
-        }
         ?>
                 <div class="wrap">
                         <h1>Booking Reminder</h1>
                         <h2 id="heading-for-admin-notice-display"></h2>
             <?php
-            if ('admin.php' === $pagenow && !empty($_GET['page']) && 'booking-reminder' === $_GET['page'] ) {
-                if ($deleted ) {
-                    ?>
-                                        <div class="updated below-h2" id="message"><p>Items deleted:  <?php echo esc_attr($deleted_row_count); ?></p></div>
-                            <?php
-                }
-                if ('0' === self::reminderCartCount() ) { 
+            if ('admin.php' === $pagenow && 'booking-reminder' === $plugin_page ) {
+               settings_errors('smsalert_booking_notices');
+                if ('0' === SMSAlert_DB::bookingReminderCount($source) ) { 
                         
                     ?>
                                 <p>
@@ -1388,7 +1342,7 @@ class SAReminderlist
                                 </p>
                 <?php } else { ?>
                                 <form method="GET">
-                                        <input type="hidden" name="page" value="<?php echo !empty($_REQUEST['page'])?esc_attr(sanitize_text_field(wp_unslash($_REQUEST['page']))):''; ?>"/>
+                                        <input type="hidden" name="page" value="<?php echo esc_attr($plugin_page); ?>"/>
                                 <?php $wp_list_table->display(); ?>
                                 </form>
                                 <?php
@@ -1498,9 +1452,9 @@ class SA_Admin_Reminder_Table extends WP_List_Table
          */
     function column_phone( $item )
     {
-            $req_page = !empty($_REQUEST['page'])?sanitize_text_field(wp_unslash($_REQUEST['page'])):'';
+            global $plugin_page;
             $actions  = array(
-                    'delete' => sprintf('<a href="?page=%s&action=delete&id=%s">%s</a>', $req_page, $item['id'], __('Delete', 'sms-alert')),
+                    'delete' => sprintf('<a href="?page=%s&action=delete&id=%s">%s</a>', $plugin_page, $item['id'], __('Delete', 'sms-alert')),
             );
             return sprintf(
                 '%s %s',
@@ -1570,30 +1524,28 @@ class SA_Admin_Reminder_Table extends WP_List_Table
     {
         global $wpdb;
         $table_name = $wpdb->prefix . 'smsalert_booking_reminder'; // do not forget about tables prefix
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_die( esc_html__( 'You do not have permission to do this.', 'sms-alert' ), 403 );
+		}
 		$verify = !empty($_REQUEST['_wpnonce'])?wp_verify_nonce( sanitize_text_field(wp_unslash($_REQUEST['_wpnonce'])), 'bulk-' . $this->_args['plural'] ):false;
         if ('delete' === $this->current_action() && $verify ) {
             $ids = isset($_REQUEST['id']) ? smsalert_sanitize_array(wp_unslash($_REQUEST['id'])) : array();
             if (! empty($ids) ) {
-                if (is_array($ids) ) { // Bulk booking reminder deletion
-                    foreach ( $ids as $key => $id ) {
-                        $wpdb->query(
-                            $wpdb->prepare(
-                                "DELETE FROM `" . esc_sql($table_name) . "`
-                                WHERE id = %d",
-                                intval($id)
-                            )
-                        );
-                    }
-                } else { // Single booking reminder deletion
-                        $id = $ids;
-                        $wpdb->query(
-                            $wpdb->prepare(
-                                "DELETE FROM `" . esc_sql($table_name) . "`
-                            WHERE id = %d",
-                                intval($id)
-                            )
-                        );
-                }
+				$ids = is_array( $ids ) ? $ids : array( $ids );
+				foreach ( $ids as $key => $id ) {
+					SMSAlert_DB::deleteBookingById($id);
+				}
+				$count = count($ids);
+				add_settings_error(
+					'smsalert_booking_notices',
+					'booking_deleted',
+					sprintf(
+					    /* translators: %d - number of deleted items */
+						_n('%d item deleted.', '%d items deleted.', $count, 'sms-alert'),
+						$count
+					),
+					'success'
+				);
             }
         }
     }
@@ -1622,41 +1574,31 @@ class SA_Admin_Reminder_Table extends WP_List_Table
             $sortable              = $this->get_sortable_columns();
             $this->_column_headers = array( $columns, $hidden, $sortable ); // here we configure table headers, defined in our methods
             $this->processBulkAction(); // process bulk action if any
-            $total_items = $wpdb->get_var(
-				$wpdb->prepare(
-					"SELECT COUNT(id) FROM `" . esc_sql($table_name) . "` WHERE source = %s",
-					$source
-				)
-			);// will be used in pagination settings
+            $total_items = SMSAlert_DB::bookingReminderCount($source);// will be used in pagination settings
             // prepare query params, as usual current page, order by and order direction
-            $paged   = isset($_REQUEST['paged']) ? max(0, intval(sanitize_text_field(wp_unslash($_REQUEST['paged']))) - 1) : 0;
+            $paged = max( 0, $this->get_pagenum() - 1 );
             $orderby = ( isset($_REQUEST['orderby']) && in_array($_REQUEST['orderby'], array_keys($this->get_sortable_columns())) ) ? sanitize_text_field(wp_unslash($_REQUEST['orderby'])) : 'start_date';
-            $order   = ( isset($_REQUEST['order']) && in_array($_REQUEST['order'], array( 'asc', 'desc' )) ) ? sanitize_text_field(wp_unslash($_REQUEST['order'])) : 'desc';
+            $order = isset( $_GET['order'] ) && 'asc' === strtolower( sanitize_key( wp_unslash( $_GET['order'] ) ) ) ? 'ASC' : 'DESC';
             // configure pagination
             $this->set_pagination_args(
                 array(
-                            'total_items' => $total_items, // total items defined above
-                            'per_page'    => $per_page, // per page constant defined at top of method
-                            'total_pages' => ceil($total_items / $per_page), // calculate pages count
-                    )
+					'total_items' => $total_items, // total items defined above
+					'per_page'    => $per_page, // per page constant defined at top of method
+					'total_pages' => ceil($total_items / $per_page), // calculate pages count
+                )
             );
-            // define $items array
-			$allowed_orderby = array( 'id', 'booking_id', 'phone', 'source', 'msg_sent', 'start_date' );
-
-				$orderby = in_array( $orderby, $allowed_orderby, true ) ? $orderby : 'id';
-				$order   = ( 'ASC' === strtoupper( $order ) ) ? 'ASC' : 'DESC';
-                $this->items = $wpdb->get_results(
-					$wpdb->prepare(
-						"SELECT * FROM `" . esc_sql($table_name) . "`
-						WHERE source = %s
-						ORDER BY `{$orderby}` {$order}
-						LIMIT %d OFFSET %d",
-						$source,
-						$per_page,
-						$paged * $per_page
-					),
-					ARRAY_A
-				);
+			$this->items = $wpdb->get_results(
+				$wpdb->prepare(
+					"SELECT * FROM `" . esc_sql($table_name) . "`
+					WHERE source = %s
+					ORDER BY ".esc_sql($orderby)." ".esc_sql($order)."
+					LIMIT %d OFFSET %d",
+					$source,
+					$per_page,
+					$paged * $per_page
+				),
+				ARRAY_A
+			);
     }
 }
 

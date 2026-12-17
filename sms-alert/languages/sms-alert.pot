@@ -472,11 +472,6 @@ msgstr ""
 msgid "Cart total"
 msgstr ""
 
-#: template/reset-password-template.php:23
-#: template/reset-password-template.php:38
-msgid "Change Password"
-msgstr ""
-
 #: views/message-template.php:84
 msgid "Click Here"
 msgstr ""
@@ -789,10 +784,8 @@ msgstr ""
 msgid "Go"
 msgstr ""
 
-#: template/otp-popup-hasnophoneno.php:24 template/register-otp-template.php:25
-#: template/reset-password-template.php:24
-msgid "Go Back"
-msgstr ""
+#: template/otp-popup-hasnophoneno.php:24
+#: template/register-otp-template.php:25
 
 #: helper/messages.php:129
 #, php-format

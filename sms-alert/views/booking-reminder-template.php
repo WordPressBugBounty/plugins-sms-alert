@@ -86,7 +86,7 @@ if (!empty($templates)) {
         </div>
     </div>    
        <div class="submit alignright">
-<a href="<?php echo esc_url(admin_url('admin.php?page=booking-reminder&source=' . absint($smsalert_notify_id))); ?>" class="button action"><?php esc_html_e('View List', 'sms-alert'); ?></a>
+<a href="<?php echo esc_url(admin_url('admin.php?page=booking-reminder&source=' . $smsalert_notify_id)); ?>" class="button action"><?php esc_html_e('View List', 'sms-alert'); ?></a>
         </div>
 <!-- /-cvt-accordion -->
 <script>

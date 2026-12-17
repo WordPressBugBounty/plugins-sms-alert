@@ -81,7 +81,7 @@ class WCReview
             $message               = $this->parseSmsBody($comment_id, $commentdata, $message);
             $review_added_user_msg = smsalert_get_option('review_added_user_msg', 'smsalert_review', 'on');
             if ('on' === $review_added_user_msg && '' !== $message ) {
-                $user_phone = ( isset($_POST['billing_phone']) && '' !== $_POST['billing_phone'] ) ? sanitize_text_field(wp_unslash($_POST['billing_phone'])) : get_user_meta($commentdata['user_id'], 'billing_phone', true);
+                $user_phone = !empty($_POST['billing_phone']) ? sanitize_text_field(wp_unslash($_POST['billing_phone'])) : get_user_meta($commentdata['user_id'], 'billing_phone', true);
                 do_action('smsalert_send_sms', $user_phone, $message);
             }
             // send admin notificaton.

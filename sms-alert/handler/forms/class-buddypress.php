@@ -31,7 +31,7 @@ if (! is_plugin_active('buddypress/bp-loader.php') ) {
  */
 class BuddyPressRegistrationForm extends FormInterface
 {
-
+	
     /**
      * Form Session Variable.
      *
@@ -39,7 +39,22 @@ class BuddyPressRegistrationForm extends FormInterface
      */
      
 
-    private $form_session_var2 = FormSessionVars::BUDDYPRESS_DEFAULT_REG;
+    private $form_session_var = FormSessionVars::BUDDYPRESS_DEFAULT_REG;
+    /**
+     * Form Session Variable.
+     *
+     * @var stirng
+     */
+     
+
+    private $form_session_var2 = FormSessionVars::BUDDYPRESS_POPUP;
+	
+	/**
+     * Woocommerce submitted phone
+     *
+     * @var $submitted_phone submitted_phone
+     */
+    private $submitted_phone = '';
     
     /**
      * Handles registration form submit.
@@ -49,9 +64,7 @@ class BuddyPressRegistrationForm extends FormInterface
      */
     public function handleForm()
     {
-        add_filter('sa_get_user_phone_no', array( $this, 'saUpdateBillingPhone' ), 10, 2);
-        
-        add_filter('bp_nouveau_get_signup_fields', array( $this,'smsalertBpAddSignupPhoneField' ), 10);
+        add_action('bp_init', array( $this,'smsalertBpAddSignupPhoneField' ), 10);
         
         add_action('bp_before_registration_submit_buttons', array( $this, 'bpSiteRegistrationOtp' ), 10);
         
@@ -60,13 +73,17 @@ class BuddyPressRegistrationForm extends FormInterface
         if ('on' === $enabled_login_with_otp ) {        
               add_action('bp_login_widget_form', array( $this, 'bpSiteLoginMobile' ), 10);
         }
-        $buyer_signup_otp = smsalert_get_option('buyer_signup_otp', 'smsalert_general'); 
-        $desable_register_popup = smsalert_get_option('otp_in_popup', 'smsalert_general', 'on');
+        $buyer_signup_otp = smsalert_get_option('buyer_signup_otp', 'smsalert_general');
         
-        if ('on' === $buyer_signup_otp && 'off' === $desable_register_popup ) {
-                add_action('bp_signup_validate', array( $this, 'bpSiteRegistrationErrors' ), 10);
+        if ('on' === $buyer_signup_otp) {
+            add_action('bp_signup_validate', array( $this, 'bpSiteRegistrationErrors' ), 10);
         }
-               
+        add_filter('sa_get_user_phone_no', array( $this, 'saUpdateBillingPhone' ), 10, 2); 
+        add_action('xprofile_data_after_save', function ($data) {
+			if ((int) $data->field_id === (int) xprofile_get_field_id_from_name('Phone')) {
+				update_user_meta($data->user_id, 'billing_phone', $data->value);
+			}
+		});  		
     }
     
     /**
@@ -76,10 +93,10 @@ class BuddyPressRegistrationForm extends FormInterface
      */
     public function bpSiteRegistrationOtp()
     {
-        $enabled_register_popup = smsalert_get_option('otp_in_popup', 'smsalert_general', 'on');
+        $otp_in_popup = smsalert_get_option('otp_in_popup', 'smsalert_general');
         $buyer_signup_otp = smsalert_get_option('buyer_signup_otp', 'smsalert_general');
-        if ('on' === $buyer_signup_otp && 'on' === $enabled_register_popup ) {
-            echo do_shortcode('[sa_verify phone_selector=".billing_phone" submit_selector="signup_submit"]');    
+        if ('on' === $buyer_signup_otp && 'on' === $otp_in_popup) {
+            echo do_shortcode('[sa_verify phone_selector=".field_type_telephone input" submit_selector="signup_submit"]');    
         }      
     }
     
@@ -148,12 +165,14 @@ class BuddyPressRegistrationForm extends FormInterface
      */
     public function saUpdateBillingPhone($billing_phone, $user_id)
     {
-        if (isset($_POST['signup_phone']) && isset($_POST['_wpnonce']) && wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['_wpnonce'])), 'bp_new_signup')) {
-            $phone = !empty($_POST['signup_phone'])?sanitize_text_field(wp_unslash($_POST['signup_phone'])):'';
-            return ( ! empty($billing_phone) ) ? $billing_phone : $phone;
-        }
-        return $billing_phone;
-    }
+       if ( ! empty( $billing_phone ) ) {
+			return SmsAlertcURLOTP::checkPhoneNos( $billing_phone );
+		}
+		if ( '' !== $this->submitted_phone ) {
+			return SmsAlertcURLOTP::checkPhoneNos( $this->submitted_phone );
+		}
+		return $billing_phone;
+    }	
 
     /**
      * Show buddypress site registration errors.
@@ -165,41 +184,40 @@ class BuddyPressRegistrationForm extends FormInterface
         if(isset($_POST['_wpnonce']) && !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['_wpnonce'])), 'bp_new_signup')){
 		 return;	
 		}
-        $phone = ( ! empty($_POST['signup_phone']) ) ?sanitize_text_field(wp_unslash($_POST['signup_phone'])) : '';
-        if (! SmsAlertcURLOTP::validateCountryCode($phone)) {        
-            return;
-        }
+		$field_id = xprofile_get_field_id_from_name('Phone');
+        $phone = ( ! empty($_POST['field_'.$field_id]) ) ?sanitize_text_field(wp_unslash($_POST['field_'.$field_id])) : '';
+		$this->submitted_phone = $phone;
         global $smsalert_phoneLogic;
         $bp = buddypress();
         if (!empty($bp->signup->errors) ) {
             return;
         }
-        $email = ! empty($_REQUEST['signup_email']) ? sanitize_text_field(wp_unslash($_REQUEST['signup_email'])) : '';
-        $username = ! empty($_REQUEST['signup_username']) ? sanitize_text_field(wp_unslash($_REQUEST['signup_username'])) : '';
-        $password = ! empty($_REQUEST['signup_password']) ? sanitize_text_field(wp_unslash($_REQUEST['signup_password'])) : '';
         
         SmsAlertUtility::checkSession();
         if (isset($_SESSION['sa_bud_mobile_verified']) ) {              
             unset($_SESSION['sa_bud_mobile_verified']);
             return ;
-        }       
-            SmsAlertUtility::initialize_transaction($this->form_session_var2);            
+        } 
+		
+        if (isset($_REQUEST['option']) && sanitize_text_field(wp_unslash($_REQUEST['option']) === 'smsalert_register_with_otp') ) {
+            SmsAlertUtility::initialize_transaction($this->form_session_var2);
+        } else {
+            SmsAlertUtility::initialize_transaction($this->form_session_var);
+        }            
       
         if (! isset($phone) || ! SmsAlertUtility::validatePhoneNumber($phone)) {            
-            $bp->signup->errors['signup_phone'] =  str_replace('##phone##', SmsAlertcURLOTP::checkPhoneNos($phone), $smsalert_phoneLogic->_get_otp_invalid_format_message());
-            $bp->signup->signup_phone = !empty($_POST['signup_phone'])?sanitize_text_field(wp_unslash($_POST['signup_phone'])):'';
+            $bp->signup->errors['field_'.$field_id] =  str_replace('##phone##', SmsAlertcURLOTP::checkPhoneNos($phone), $smsalert_phoneLogic->_get_otp_invalid_format_message());
             return;
         } 
                    
         if (smsalert_get_option('allow_multiple_user', 'smsalert_general') !== 'on' && ! SmsAlertUtility::isBlank($phone) ) {    
-            $getusers = SmsAlertUtility::getUsersByPhone('billling_phone', $phone);
+            $getusers = SmsAlertUtility::getUsersByPhone('billing_phone', $phone);
             if (count($getusers) > 0 ) {  
-                $bp->signup->errors['signup_phone'] =  __('An account is already registered with this mobile number!', 'sms-alert');
-                $bp->signup->signup_phone = empty($_POST['signup_phone'])?sanitize_text_field(wp_unslash($_POST['signup_phone'])):'';
+                $bp->signup->errors['field_'.$field_id] =  __('An account is already registered with this mobile number!', 'sms-alert');
                 return;
             }            
         }
-        return $this->processFormFields($username, $email, $password, $phone);
+        return $this->processFormFields($bp->signup->username, $bp->signup->email, '', $phone);
     }
 
     /**
@@ -227,17 +245,30 @@ class BuddyPressRegistrationForm extends FormInterface
      *
      * @return array
      */
-    public function smsalertBpAddSignupPhoneField( $fields )
+    public function smsalertBpAddSignupPhoneField()
     {
-        $fields['account_details']['signup_phone'] = array(
-        'label'          => __('Phone', 'sms-alert'),
-        'required'       => true,
-        'value'          => '',
-        'attribute_type' => 'phone',
-        'type'           => 'text',
-        'class'          => 'billing_phone phone-valid',
-        );
-        return $fields;
+       if (! bp_is_active('xprofile') || xprofile_get_field_id_from_name('Phone')) {
+			return;
+		}
+
+		$field_id = xprofile_insert_field(array(
+			'field_group_id' => 1,           // 1 = Base group, shown on registration
+			'name'           => 'Phone',
+			'type'           => 'telephone',
+			'is_required'    => true,
+			'can_delete'     => true,
+		));
+
+
+		if ($field_id) {
+			bp_xprofile_update_field_meta( $field_id, 'default_visibility', 'public' );
+			bp_xprofile_update_field_meta( $field_id, 'allow_custom_visibility', 'disabled' );
+			bp_xprofile_update_field_meta(
+				$field_id,
+				'signup_position',
+				1
+			);
+		}
     }
 
     /**
@@ -251,12 +282,15 @@ class BuddyPressRegistrationForm extends FormInterface
      */
     public function handle_failed_verification( $user_login, $user_email, $phone_number, $extra_data )
     {
-        SmsAlertUtility::checkSession();
-        if (! isset($_SESSION[ $this->form_session_var2 ])) {
+         SmsAlertUtility::checkSession();
+        if (! isset($_SESSION[ $this->form_session_var ]) && ! isset($_SESSION[ $this->form_session_var2 ])) {
             return;
         }
-        if (isset($_SESSION[ $this->form_session_var2 ]) ) {
+        if (isset($_SESSION[ $this->form_session_var ]) ) {
             smsalert_site_otp_validation_form($user_login, $user_email, $phone_number, SmsAlertUtility::_get_invalid_otp_method(), 'phone', false);
+        }
+        if (isset($_SESSION[ $this->form_session_var2 ])) {
+            wp_send_json(SmsAlertUtility::_create_json_response(__('Invalid one time passcode. Please enter a valid passcode.', 'sms-alert'), 'error'));
         }
          
     }
@@ -276,10 +310,13 @@ class BuddyPressRegistrationForm extends FormInterface
     public function handle_post_verification( $redirect_to, $user_login, $user_email, $password, $phone_number, $extra_data )
     {    
         SmsAlertUtility::checkSession();
-        if (! isset($_SESSION[ $this->form_session_var2 ])) {
+        if (! isset($_SESSION[ $this->form_session_var ]) && ! isset($_SESSION[ $this->form_session_var2 ])) {
             return;
         }        
-         $_SESSION['sa_bud_mobile_verified'] = true;     
+         $_SESSION['sa_bud_mobile_verified'] = true;  
+         if (isset($_SESSION[ $this->form_session_var2 ])) {
+            wp_send_json(SmsAlertUtility::_create_json_response(__('OTP Validated Successfully.', 'sms-alert'), 'success'));
+        }		 
         
     }
 
@@ -291,6 +328,7 @@ class BuddyPressRegistrationForm extends FormInterface
     public function unsetOTPSessionVariables()
     {
         unset($_SESSION[ $this->tx_session_id ]);
+        unset($_SESSION[$this->form_session_var]);
         unset($_SESSION[$this->form_session_var2]);
     }
 
@@ -304,7 +342,7 @@ class BuddyPressRegistrationForm extends FormInterface
     public function is_ajax_form_in_play( $is_ajax )
     {
         SmsAlertUtility::checkSession();
-        return $is_ajax;
+        return ( isset($_SESSION[ $this->form_session_var2 ]) ) ? true : $is_ajax;
     }
 
     /**

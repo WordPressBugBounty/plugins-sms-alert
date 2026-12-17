@@ -68,40 +68,16 @@ class BookitCalendar extends FormInterface
 			->format('Y-m-d H:i:s');
         $buyer_mob      = $appointment->customer_phone;
         $customerNotify = smsalert_get_option('customer_notify', 'smsalert_bcc_general', 'on');
-        global $wpdb;
-        $tableName       = $wpdb->prefix.'smsalert_booking_reminder';
         $source          = 'bookit-calendar';
-        $booking_details = $wpdb->get_results($wpdb->prepare(
-				"SELECT *
-				FROM `" . esc_sql($tableName) . "`
-				WHERE booking_id = %d
-				AND source = %s",
-				$booking_id,
-				$source
-			));
+        $booking_details = SMSAlert_DB::getBookingReminderById($booking_id,$source);
         if ($bookingStatus === 'approved' && $customerNotify === 'on') {
             if ($booking_details) {
-                $wpdb->update(
-                    $tableName,
-                    [
-                        'start_date' => $booking_start,
-                        'phone'      => $buyer_mob,
-                    ],
-                    ['booking_id' => $booking_id]
-                );
+				SMSAlert_DB::updateBookingReminder($booking_id,$source,['start_date' => $booking_start,'phone'=> $buyer_mob]);
             } else {
-                $wpdb->insert(
-                    $tableName,
-                    [
-                        'booking_id' => $booking_id,
-                        'phone'      => $buyer_mob,
-                        'source'     => $source,
-                        'start_date' => $booking_start,
-                    ]
-                );
+				SMSAlert_DB::addBookingReminder($booking_id,$source,$booking_start,$buyer_mob);
             }//end if
         } else {
-            $wpdb->delete($tableName, ['booking_id' => $booking_id]);
+			SMSAlert_DB::deleteBookingReminder($booking_id,$source);
         }//end if
 
     }//end setBookingReminder()
@@ -117,10 +93,7 @@ class BookitCalendar extends FormInterface
             return;
         }
 
-        global $wpdb;
         $cronFrequency = BOOKING_REMINDER_CRON_INTERVAL;
-        // pick data from previous CART_CRON_INTERVAL min
-        $tableName     = $wpdb->prefix.'smsalert_booking_reminder';
         $source        = 'bookit-calendar';
         $schedulerData = get_option('smsalert_bcc_reminder_scheduler');
 
@@ -134,19 +107,7 @@ class BookitCalendar extends FormInterface
 				->modify('+' . $cronFrequency . ' minutes')
 				->format('Y-m-d H:i:s');
 
-            $rowsToPhone = $wpdb->get_results(
-				$wpdb->prepare(
-					"SELECT *
-					FROM `" . esc_sql($tableName) . "`
-					WHERE start_date > %s
-					AND start_date <= %s
-					AND source = %s",
-					$fromdate,
-					$todate,
-					$source
-				),
-				ARRAY_A
-			);
+            $rowsToPhone = SMSAlert_DB::getBookingReminder($fromdate,$todate,$source);
             if ($rowsToPhone) {
                 // If we have new rows in the database
                 $customerMessage = $sdata['message'];
@@ -166,14 +127,7 @@ class BookitCalendar extends FormInterface
                         foreach ($rowsToPhone as $data) {
                             $lastMsgCount = $data['msg_sent'];
                             $totalMsgSent = ($lastMsgCount + 1);
-                            $wpdb->update(
-                                $tableName,
-                                ['msg_sent' => $totalMsgSent],
-                                [
-                                    'booking_id' => $data['booking_id'],
-                                    'source'     => $source,
-                                ]
-                            );
+							SMSAlert_DB::updateBookingReminder($data['booking_id'],$source,['msg_sent' => $totalMsgSent]);
                         }
                     }
                 }//end if
@@ -422,7 +376,7 @@ class BookitCalendar extends FormInterface
             $adminMessage   = smsalert_get_option('admin_sms_bcc_body_pending', 'smsalert_bcc_message', '');
 
             if ($adminBccNotify === 'on' && $adminMessage !== '') {
-                $adminMessage = $this->parseBookitSmsBody($booking, $adminMessage);
+                $adminMessage = $this->parseBookitSmsBody($appointment, $adminMessage);
                 do_action('smsalert_send_sms', $adminPhoneNumber, $adminMessage);
             }
         }

@@ -401,7 +401,7 @@ class Armember extends FormInterface
             '[expire_plan]',
             '[trial_start]',
             '[trial_end]',
-            '[cencelled_plan]',
+            '[cancelled_plan]',
             '[started_plan_date]'
         );
 
@@ -441,7 +441,7 @@ class Armember extends FormInterface
         $variable['[expire_plan]']  = 'Expire plan';
         $variable['[trial_start]']  = 'Trial start';
         $variable['[trial_end]']    = 'Trial end';
-        $variable['[cencelled_plan]']    = 'Cencelled plan';
+        $variable['[cancelled_plan]']    = 'Cencelled plan';
         $variable['[started_plan_date]'] = 'Started plan date';
        
         return $variable;

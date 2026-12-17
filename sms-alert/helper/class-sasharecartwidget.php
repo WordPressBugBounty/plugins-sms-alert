@@ -39,9 +39,9 @@ if (! is_plugin_active('woocommerce/woocommerce.php') ) {
  * @author   SMS Alert <support@cozyvision.com>
  * @license  URI: http://www.gnu.org/licenses/gpl-2.0.html
  * @link     https://www.smsalert.co.in/
- * SAShareCartWidget class
+ * SMSAlertShareCartWidget class
  */
-class SAShareCartWidget extends Widget_Base
+class SMSAlertShareCartWidget extends Widget_Base
 {
     
     /**
@@ -231,8 +231,7 @@ class SAShareCartWidget extends Widget_Base
                 'name'     => 'form_container_background',
                 'label'    => __('Background', 'sms-alert'),
                 'types'    => ['classic'],
-                'selector' => '{{WRAPPER}} .smsalertsharecart-widget-wrapper .modal-content',
-                'exclude' => ['image'],        
+                'selector' => '{{WRAPPER}} .smsalertsharecart-widget-wrapper .modal-content'        
             ]
         );   
         

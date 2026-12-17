@@ -266,10 +266,11 @@ class Groundhoggcrm extends FormInterface
             $lastName        = $contact->get_last_name();
             $fullName        = $contact->get_full_name();
             $email            = $contact->get_email();
+			$address = (array) $contact->get_address();
             $optinStatus     = $this->convert_optin_status($contact->get_optin_status());
             $streetAddress_1 = !empty($address['street_address_1']) ? $address['street_address_1'] : '';
             $streetAddress_2 = !empty($address['street_address_2']) ? $address['street_address_2'] : '';
-            $postalZip       = !empty($address['postal_zip']) ? $address['postal_zip '] : '';
+            $postalZip       = !empty($address['postal_zip']) ? $address['postal_zip'] : '';
             $city          = !empty($address['city']) ? $address['city'] : '';
             $country       = !empty($address['country']) ? $address['country'] : '';
             $primaryPhone = $contact->get_phone_number();

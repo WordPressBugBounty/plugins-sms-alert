@@ -74,42 +74,16 @@ class BookingCalendar extends FormInterface
             $booking_start = (new DateTimeImmutable($booking['booking_date'], wp_timezone()))->format('Y-m-d H:i:s');
             $buyer_mob     = $booking['formdata']['phone1'];
             $customer_notify = smsalert_get_option('customer_notify', 'smsalert_bc_general', 'on');
-            global $wpdb;
-            $table_name           = $wpdb->prefix . 'smsalert_booking_reminder';
             $source = 'booking-calendar';
-            $booking_details = $wpdb->get_results(
-				$wpdb->prepare(
-					"SELECT *
-					FROM `" . esc_sql($table_name) . "`
-					WHERE booking_id = %d
-					AND source = %s",
-					$booking_id,
-					$source
-				)
-			);
+			$booking_details = SMSAlert_DB::getBookingReminderById($booking_id,$source);
             if ('1' === $booking_status && 'on' === $customer_notify ) {
                 if ($booking_details ) {
-                    $wpdb->update(
-                        $table_name,
-                        array(
-                        'start_date' => $booking_start,
-                        'phone' => $buyer_mob
-                        ),
-                        array( 'booking_id' => $booking_id )
-                    );
+					SMSAlert_DB::updateBookingReminder($booking_id,$source,['start_date' => $booking_start,'phone'=> $buyer_mob]);
                 } else {
-                    $wpdb->insert(
-                        $table_name,
-                        array(
-                        'booking_id'   => $booking_id,
-                        'phone' => $buyer_mob,
-                        'source' => $source,
-                        'start_date' => $booking_start
-                        )
-                    );
+					SMSAlert_DB::addBookingReminder($booking_id,$source,$booking_start,$buyer_mob);
                 }
             } else {
-                $wpdb->delete($table_name, array( 'booking_id' => $booking_id ));
+                SMSAlert_DB::deleteBookingReminder($booking_id,$source);
             }
         }
     }
@@ -124,10 +98,8 @@ class BookingCalendar extends FormInterface
         if ('on' !==smsalert_get_option('customer_notify', 'smsalert_bc_general')) {
             return;
         }
-
-        global $wpdb;
+		
         $cron_frequency = BOOKING_REMINDER_CRON_INTERVAL; // pick data from previous CART_CRON_INTERVAL min
-        $table_name     = $wpdb->prefix . 'smsalert_booking_reminder';
         $source = 'booking-calendar';
         $scheduler_data = get_option('smsalert_bc_reminder_scheduler');
 
@@ -142,19 +114,7 @@ class BookingCalendar extends FormInterface
 				->modify('+' . $cron_frequency . ' minutes')
 				->format('Y-m-d H:i:s');
             
-            $rows_to_phone = $wpdb->get_results(
-				$wpdb->prepare(
-					"SELECT *
-					FROM `" . esc_sql($table_name) . "`
-					WHERE start_date > %s
-					AND start_date <= %s
-					AND source = %s",
-					$fromdate,
-					$todate,
-					$source
-				),
-				ARRAY_A
-			);
+            $rows_to_phone = SMSAlert_DB::getBookingReminder($fromdate,$todate,$source);
             if ($rows_to_phone ) { // If we have new rows in the database
 
                    $customer_message = $sdata['message'];
@@ -172,13 +132,7 @@ class BookingCalendar extends FormInterface
                         foreach ( $rows_to_phone as $data ) {
                             $last_msg_count = $data['msg_sent'];
                             $total_msg_sent = $last_msg_count + 1;
-                            $wpdb->update(
-                                $table_name,
-                                array(
-                                'msg_sent' => $total_msg_sent
-                                ),
-                                array( 'booking_id' => $data['booking_id'], 'source'=>$source )
-                            );
+							SMSAlert_DB::updateBookingReminder($data['booking_id'],$source,['msg_sent' => $total_msg_sent]);
                         }
                     }
                 }
@@ -224,7 +178,7 @@ class BookingCalendar extends FormInterface
         }
         $inline_script .= '});';
         if (! wp_script_is('sainlinescript-handle-footer', 'enqueued') ) {
-               wp_register_script('sainlinescript-handle-footer', '', [], '', true);
+               wp_register_script('sainlinescript-handle-footer', '', [], SmsAlertConstants::SA_VERSION, true);
                wp_enqueue_script('sainlinescript-handle-footer'); 
         }
         wp_add_inline_script("sainlinescript-handle-footer", $inline_script);

@@ -89,7 +89,7 @@ class SAFormMaker extends FormInterface
 			});
 			';
             if (! wp_script_is('sainlinescript-handle-footer', 'enqueued') ) {
-                wp_register_script('sainlinescript-handle-footer', '', [], '', true);
+                wp_register_script('sainlinescript-handle-footer', '', [], SmsAlertConstants::SA_VERSION, true);
                 wp_enqueue_script('sainlinescript-handle-footer');
             }        
             wp_add_inline_script("sainlinescript-handle-footer", $inline_script);               
@@ -307,8 +307,11 @@ class SAFormMaker extends FormInterface
      */
     public static function getFormMakerVariables( $form = null )
     {
-        global $wpdb;
-        $row = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$wpdb->prefix}formmaker where `id` = %s", array( $form )));
+		if ( !class_exists( 'FMModelSubmissions_fm' ) ) {
+			return array();
+		}
+		$model_obj = new FMModelSubmissions_fm();
+        $row = $model_obj->get_all($form);
         $fields = explode('*:*new_field*:*', $row->form_fields);
         $ids    = array();
         $types  = array();

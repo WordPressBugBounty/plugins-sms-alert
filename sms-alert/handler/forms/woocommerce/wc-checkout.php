@@ -103,7 +103,7 @@ class WooCommerceCheckOutForm extends FormInterface
      */
     public function handleForm()
     {
-        add_filter('woocommerce_checkout_fields', array( $this, 'getCheckoutFields' ), 1, 1);
+        add_filter('woocommerce_process_checkout_field_billing_phone', array( $this, 'formatBillingPhone' ), 1, 1);
         add_action('woocommerce_after_checkout_validation', array( $this, 'woocommerceSiteCheckoutErrors' ), 10, 2);
         $checkout_otp_enabled = smsalert_get_option('buyer_checkout_otp', 'smsalert_general');		
         $post_verification = smsalert_get_option('post_order_verification', 'smsalert_general');
@@ -130,7 +130,129 @@ class WooCommerceCheckOutForm extends FormInterface
         add_action('wfacp_after_billing_phone_field', array( $this, 'myCustomCheckoutField' ), 99);
         add_action('woocommerce_order_partially_refunded', array( $this, 'refundedPartiallyAmount' ), 99, 2);add_filter( 'before_sa_campaign_send',array( $this, 'modifyMessage' ),10, 3 );                                                     
         $this->routeData();
+		add_action('woocommerce_store_api_checkout_update_order_from_request', array( $this, 'validateBlockCheckoutOtp' ), 10, 2);
+		add_action('woocommerce_blocks_loaded', array( $this,'sa_register_block_checkout_data'));
+		if ( did_action('woocommerce_blocks_loaded') ) {
+			$this->sa_register_block_checkout_data();
+		}
     }
+	
+	function sa_register_block_checkout_data()
+	{
+		static $done = false;
+		if ( $done || ! function_exists('woocommerce_store_api_register_endpoint_data') ) {
+			return;
+		}
+		$done = true;
+		woocommerce_store_api_register_endpoint_data(array(
+			'endpoint'        => \Automattic\WooCommerce\StoreApi\Schemas\V1\CheckoutSchema::IDENTIFIER,
+			'namespace'       => 'sms-alert',
+			'schema_callback' => function () {
+				return array(
+					'otp' => array(
+						'description' => 'SMS Alert OTP',
+						'type'        => array('string', 'null'),
+						'context'     => array('view', 'edit'),
+						'readonly'    => false,
+					),
+				);
+			},
+			'data_callback'   => function () {
+				return array('otp' => '');
+			},
+		));
+	}
+	
+	public function validateBlockCheckoutOtp( $order, $request )
+	{
+		if ( 'POST' !== $request->get_method() ) {
+			return;
+		}
+		
+		$billing   = (array) $request->get_param('billing_address');
+		$shipping  = (array) $request->get_param('shipping_address');
+		$raw_phone = ! empty($billing['phone']) ? $billing['phone'] : ( ! empty($shipping['phone']) ? $shipping['phone'] : '' );
+
+		$payment_method = (string) $request->get_param('payment_method');
+		$create_account = (bool) $request->get_param('create_account');
+		$logged_in      = is_user_logged_in();
+
+		$otp_enabled = ( 'on' === smsalert_get_option('buyer_checkout_otp', 'smsalert_general') )
+			&& ( 'on' !== smsalert_get_option('post_order_verification', 'smsalert_general') )
+			&& ! ( $this->guest_check_out_only && $logged_in );
+
+		$signup_checkout = get_option('woocommerce_enable_signup_and_login_from_checkout');
+		$guest_checkout  = get_option('woocommerce_enable_guest_checkout');
+		$register_otp    = ( 'on' === smsalert_get_option('buyer_signup_otp', 'smsalert_general') )
+			&& ! $logged_in
+			&& ( ( 'yes' === $signup_checkout && 'yes' !== $guest_checkout ) || $create_account );
+
+		if ( ! $otp_enabled && ! $register_otp ) {
+			return;
+		}
+		if ( ! $register_otp && $this->otp_for_selected_gateways && ! empty($this->payment_methods)
+			&& ! in_array($payment_method, $this->payment_methods, true)
+		) {
+			return;
+		}
+
+		$user_phone = SmsAlertcURLOTP::checkPhoneNos($raw_phone);
+		if ( SmsAlertUtility::isBlank($user_phone) || ! SmsAlertUtility::validatePhoneNumber($user_phone) ) {
+			$this->throwBlockError('sa_invalid_phone', __('Please enter a valid phone number.', 'sms-alert'));
+		}
+		
+		$body = $request->get_json_params();
+		$ext  = ( is_array($body) && isset($body['extensions']['sms-alert']) ) ? $body['extensions']['sms-alert'] : array();
+		$otp  = isset($ext['otp']) ? preg_replace('/\D/', '', (string) $ext['otp']) : '';
+
+		if ( '' === $otp ) {
+			$this->sendBlockOtp($user_phone); 
+		}
+
+		$this->checkBlockOtp($user_phone, $otp);
+	}
+	
+	private function throwBlockError( $code, $message )
+	{
+		if ( class_exists('\Automattic\WooCommerce\StoreApi\Exceptions\RouteException') ) {
+			throw new \Automattic\WooCommerce\StoreApi\Exceptions\RouteException(esc_html($code), esc_html($message), 400);
+		}
+		throw new \Exception(esc_html($message));
+	}
+
+	private function sendBlockOtp( $phone )
+	{
+		$response = (array) json_decode(SmsAlertcURLOTP::smsalertSendOtpToken('', '', $phone), true);
+        $status  = array_key_exists('status', $response) ? $response['status'] : '';
+		if ( empty($status) || 'success' !== $status ) {
+			$error_msg = __('Could not send the OTP. Please try again.', 'sms-alert');
+			if (is_array($response['description']) && array_key_exists('desc', $response['description']) ) {
+               $error_msg = $response['description']['desc'];
+			} else {
+				$error_msg = $response['description'];
+			}
+			$this->throwBlockError('sa_otp_send_failed',$error_msg);
+		}
+		else
+		{
+			global $smsalert_phoneLogic;
+			$message = str_replace('##phone##', $phone, $smsalert_phoneLogic->_get_otp_sent_message());
+			$this->throwBlockError('sa_otp_required', $message);
+		}
+	}
+
+	private function checkBlockOtp( $phone, $otp )
+	{
+		$content = json_decode(SmsAlertcURLOTP::validateOtpToken($phone, $otp), true);
+        if (( 'success' === $content['status'] ) && isset($content['description']['desc']) && strcasecmp($content['description']['desc'], 'Code Matched successfully.') === 0 ) 
+		{
+			return true;
+		}
+		else
+		{
+			$this->throwBlockError('sa_otp_invalid',__('Invalid one time passcode. Please enter a valid passcode.', 'sms-alert'));
+		}
+	}
 	
 	/**
      * replace sms campaign text variable.
@@ -260,7 +382,7 @@ class WooCommerceCheckOutForm extends FormInterface
     public function woocommerceSiteCheckoutErrors( $data, $errors )
     {
         SmsAlertUtility::checkSession();
-		$user_phone = ( ! empty($_REQUEST['billing_phone']) ) ? sanitize_text_field(wp_unslash($_REQUEST['billing_phone'])) : '';
+		$user_phone = ( ! empty($data['billing_phone']) ) ? $data['billing_phone'] : '';
 		if (! SmsAlertcURLOTP::validateCountryCode($user_phone)){                
 				return $errors;
 		}
@@ -270,7 +392,7 @@ class WooCommerceCheckOutForm extends FormInterface
 		$signup_checkout = get_option('woocommerce_enable_signup_and_login_from_checkout');
 		$guest_checkout = get_option('woocommerce_enable_guest_checkout');
 		$register_otp_enabled = false;
-		if ((($signup_checkout == "yes" && $guest_checkout != "yes") || (isset($_POST['createaccount']) && sanitize_text_field(wp_unslash($_POST['createaccount'])))) && $register_otp && !is_user_logged_in())
+		if ((($signup_checkout == "yes" && $guest_checkout != "yes") || (isset($data['createaccount']) && $data['createaccount'])) && $register_otp && !is_user_logged_in())
 	    {
 			$register_otp_enabled = true;
 		}
@@ -283,8 +405,10 @@ class WooCommerceCheckOutForm extends FormInterface
 			return $errors;
 		}
 		
-        if (isset($_SESSION['sa_mobile_verified']) ) {
+	    $user_phone  = SmsAlertcURLOTP::checkPhoneNos($user_phone);
+        if (isset($_SESSION['sa_mobile_verified']) && isset($_SESSION['sa_checkout_verified_phone']) && ($user_phone === $_SESSION['sa_checkout_verified_phone']) ) {
             unset($_SESSION['sa_mobile_verified']);
+            unset($_SESSION['sa_checkout_verified_phone']);
             return $errors;
         }
         $verify = check_ajax_referer('woocommerce-process_checkout', 'woocommerce-process-checkout-nonce', false);
@@ -300,14 +424,14 @@ class WooCommerceCheckOutForm extends FormInterface
             global $smsalert_phoneLogic;
             $errors->add('registration-error-invalid-phone', str_replace('##phone##', $user_phone, $smsalert_phoneLogic->_get_otp_invalid_format_message()));
         } 
-        if ((isset($_POST['createaccount']) && sanitize_text_field(wp_unslash($_POST['createaccount']))) || $guest_checkout !== 'yes' && !is_user_logged_in()) {
-            $username = isset($_POST['account_username'])?sanitize_text_field(wp_unslash($_POST['account_username'])):(!empty($data['billing_email'])?sanitize_text_field(wp_unslash($data['billing_email'])):'');
+        if ((isset($data['createaccount']) && $data['createaccount']) || $guest_checkout !== 'yes' && !is_user_logged_in()) {
+            $username = isset($data['account_username'])?$data['account_username']:(!empty($data['billing_email'])?$data['billing_email']:'');
             $error = false;
             if (email_exists($data['billing_email']) ) {
                 $errors->add('registration-error-email-exists', __('An account is already registered with your email address. <a href="#" class="showlogin">Please log in.</a>', 'sms-alert'));
             }
-            if (isset($_POST['account_username'])) {
-                if (username_exists(sanitize_text_field(wp_unslash($_POST['account_username'])))) {
+            if (isset($data['account_username'])) {
+                if (username_exists($data['account_username'])) {
                     $errors->add('registration-error-username-exists', __('An account is already registered with that username. Please choose another.', 'sms-alert'));
                 }
             }
@@ -328,9 +452,9 @@ class WooCommerceCheckOutForm extends FormInterface
         }
         elseif(smsalert_get_option('checkout_show_otp_button', 'smsalert_general') !== 'on')
 		{
-			if(isset($_SESSION['sa_checkout_verified']))
-			{
+			if (isset($_SESSION['sa_checkout_verified']) && isset($_SESSION['sa_checkout_verified_phone']) && ($user_phone === $_SESSION['sa_checkout_verified_phone']) ) {	
 				unset($_SESSION['sa_checkout_verified']);
+				unset($_SESSION['sa_checkout_verified_phone']);
 				return $errors;
 			}
 			else
@@ -342,7 +466,7 @@ class WooCommerceCheckOutForm extends FormInterface
         if (isset($_REQUEST['checkout'])) {
             return $this->processFormFields($errors,$user_phone);
         } else if (isset($_REQUEST['order_verify'])) {
-            $this->myCustomCheckoutFieldProcess();
+            $this->myCustomCheckoutFieldProcess($_REQUEST);
         }
     }
 
@@ -409,7 +533,7 @@ class WooCommerceCheckOutForm extends FormInterface
 		 var payment = jQuery("input[name=payment_method]:checked").val(); 
 		   onChangePayment(payment);
     });
-	 jQuery(".woocommerce #createaccount,.wc-block-checkout__create-account .wc-block-components-checkbox__input").click(function() {
+	 jQuery(".woocommerce #createaccount").click(function() {
         if (1 == jQuery(this).prop("checked") && register_otp)
 		{
 			addShortcode();
@@ -437,28 +561,11 @@ class WooCommerceCheckOutForm extends FormInterface
 	jQuery(\'.woocommerce [name="billing_phone"]:hidden\').val(jQuery(\'.woocommerce [name="billing_phone"]\').intlTelInput("getNumber"));
 	}
     });
-	const targetNode = document.getElementsByClassName("wp-block-woocommerce-checkout");
-	if(targetNode.length>0)
-	{
-		const config = { attributes: true, childList: true, subtree: true };
-		const callback = (mutationList, observer) => {
-		  for (const mutation of mutationList) {
-			  if (mutation.type === "childList" &&  ((mutation.addedNodes.length>0 && mutation.addedNodes[0].classList != undefined && (mutation.addedNodes[0].classList.contains("wp-block-woocommerce-checkout-actions-block") || mutation.addedNodes[0].classList.contains("wc-block-checkout__payment-method"))) || (mutation.target.classList != undefined && mutation.target.classList.contains("wc-block-components-checkout-step__content")))) {  
-				smsalert();
-				var phone_selector = (jQuery("#billing-phone").length != 0)?"#billing-phone":"#shipping-phone";
-				jQuery(phone_selector).addClass("phone-valid");
-				initialiseCountrySelector(phone_selector);
-			  }
-		  }
-		};
-		const observer = new MutationObserver(callback);
-		observer.observe(targetNode[0], config);
-	}
 	function onChangePayment(payment)
 	{
 		if (!post_verify)
 		{
-		if ((ask_otp && ((jQuery.inArray(payment, paymentMethods) > -1) || !selected_payment)) || ((1 == jQuery(".woocommerce #createaccount, .wc-block-checkout__create-account .wc-block-components-checkbox__input").prop("checked") || 0 == jQuery(".woocommerce #createaccount, .wc-block-checkout__create-account .wc-block-components-checkbox__input").length) && register_otp && !user_logged_in && signup_checkout == "yes" && guest_checkout != "yes"))
+		if ((ask_otp && ((jQuery.inArray(payment, paymentMethods) > -1) || !selected_payment)) || ((1 == jQuery(".woocommerce #createaccount").prop("checked") || 0 == jQuery(".woocommerce #createaccount").length) && register_otp && !user_logged_in && signup_checkout == "yes" && guest_checkout != "yes"))
 		{
 			addShortcode();
 		} else {
@@ -485,21 +592,11 @@ class WooCommerceCheckOutForm extends FormInterface
 			if (is_popup)
 			{
 			var uniqueid = generateUniqueId();
-			if (jQuery("form").hasClass("wc-block-components-form"))
-			{
-				var phone_selector = (jQuery("#billing-phone").length != 0)?"#billing-phone":"#shipping-phone";
-				add_smsalert_button(".wc-block-components-checkout-place-order-button",phone_selector,uniqueid,btn_text);
-				jQuery(document).on("click", "#sa_verify_"+uniqueid,function(event){
-					event.preventDefault();
-				send_otp(this,".wc-block-components-checkout-place-order-button",phone_selector,"","");
-				});
-			} else {
 			add_smsalert_button("#place_order","#billing_phone",uniqueid,btn_text);
 			jQuery(document).on("click", "#sa_verify_"+uniqueid,function(event){
 					event.preventDefault();
 			send_otp(this,"#place_order","#billing_phone","","");
 			});
-			}
 			jQuery(".phone-valid,#billing_phone").trigger("keyup");
 			jQuery(document).on("keypress", "input", function(e){
 				var pform 	= jQuery(this).parents("form");
@@ -517,8 +614,8 @@ class WooCommerceCheckOutForm extends FormInterface
 		{
 			if (is_popup)
 			{
-			jQuery(".place-order .smsalert_otp_btn_submit,.wc-block-components-checkout-place-order-button.smsalert_otp_btn_submit").remove();
-			jQuery("#place_order,.wc-block-components-checkout-place-order-button").removeClass("sa-default-btn-hide");
+			jQuery(".place-order .smsalert_otp_btn_submit").remove();
+			jQuery("#place_order").removeClass("sa-default-btn-hide");
 			} else {
 			jQuery("#order_verify_field,#smsalert_otp_token_submit").addClass("sa-default-btn-hide")	
 			}
@@ -541,7 +638,7 @@ class WooCommerceCheckOutForm extends FormInterface
 		}
 		';
 		if ( ! wp_script_is( 'sainlinescript-handle-footer', 'enqueued' ) ) {
-         wp_register_script( 'sainlinescript-handle-footer', '', [], '', true );
+         wp_register_script( 'sainlinescript-handle-footer', '', [], SmsAlertConstants::SA_VERSION, true );
          wp_enqueue_script( 'sainlinescript-handle-footer'  ); 
 		}
         wp_add_inline_script( "sainlinescript-handle-footer", $inline_script);		
@@ -554,14 +651,12 @@ class WooCommerceCheckOutForm extends FormInterface
      *
      * @return void
      */
-    public function getCheckoutFields( $fields )
+    public function formatBillingPhone( $value )
     {
-
-        $phone = empty($_POST['billing_phone']) ? '' : sanitize_text_field(wp_unslash($_POST['billing_phone']));
-        if (! empty($phone) ) {
-            $_POST['billing_phone'] = SmsAlertUtility::formatNumberForCountryCode($phone);
-        }
-        return $fields;
+		if ( ! empty( $value ) ) {
+			return SmsAlertUtility::formatNumberForCountryCode( $value );
+		}
+		return $value;
     }
 
     /**
@@ -576,13 +671,13 @@ class WooCommerceCheckOutForm extends FormInterface
         setTimeout(function() {
             if (jQuery(".modal.smsalertModal").length==0)    
             {            
-            var popup = \''.str_replace(array("\n","\r","\r\n"), "", (get_smsalert_template("template/otp-popup.php", array(), true))).'\';
+            var popup = \''.str_replace(array("\n","\r","\r\n"), "", (smsalert_get_template("template/otp-popup.php", array(), true))).'\';
             jQuery("body").append(popup);
             }
         }, 200);
         ';		
 		if ( ! wp_script_is( 'sainlinescript-handle-footer', 'enqueued' ) ) {
-         wp_register_script( 'sainlinescript-handle-footer', '', [], '', true );
+         wp_register_script( 'sainlinescript-handle-footer', '', [], SmsAlertConstants::SA_VERSION, true );
          wp_enqueue_script( 'sainlinescript-handle-footer'  );
 		}		
 		wp_add_inline_script( "sainlinescript-handle-footer", $otp_modal);
@@ -614,7 +709,9 @@ class WooCommerceCheckOutForm extends FormInterface
         }
         $option = trim(sanitize_text_field(wp_unslash($_GET['option'])));
         if (strcasecmp($option, 'smsalert-woocommerce-checkout') === 0 || strcasecmp($option, 'smsalert-woocommerce-post-checkout') === 0 ) {
-            $this->handleWoocommereCheckoutForm($_POST);
+			if(!empty($_REQUEST['sa_post_wp_nonce']) && wp_verify_nonce( sanitize_text_field(wp_unslash($_REQUEST['sa_post_wp_nonce'])), 'sa_post_wp_nonce' ) ) {
+               $this->handleWoocommereCheckoutForm($_REQUEST);
+			 }
         }
 
     }
@@ -629,7 +726,7 @@ class WooCommerceCheckOutForm extends FormInterface
     public function handleWoocommereCheckoutForm( $getdata )
     {
         SmsAlertUtility::checkSession();
-        if (! empty($_GET['option']) && sanitize_text_field(wp_unslash($_GET['option'])) === 'smsalert-woocommerce-post-checkout' ) {
+        if (! empty($getdata['option']) && sanitize_text_field(wp_unslash($getdata['option'])) === 'smsalert-woocommerce-post-checkout' ) {
             SmsAlertUtility::initialize_transaction($this->form_session_var3);
         } else {
             SmsAlertUtility::initialize_transaction($this->form_session_var);
@@ -644,14 +741,14 @@ class WooCommerceCheckOutForm extends FormInterface
      *
      * @return void
      */
-    public function checkIfVerificationCodeNotEntered()
+    public function checkIfVerificationCodeNotEntered($datas)
     {
         if ($this->popup_enabled ) {
             return false;
         }
 
         SmsAlertUtility::checkSession();
-        if (empty($_POST['order_verify']) ) {
+        if (empty($datas['order_verify']) ) {
             wc_add_notice(__('Your mobile number is not verified yet. Please verify your mobile number.', 'sms-alert'), 'error');
             return true;
         }
@@ -670,13 +767,13 @@ class WooCommerceCheckOutForm extends FormInterface
         setTimeout(function() {
             if (jQuery(".modal.smsalertModal").length==0)    
             {            
-            var popup = \''.str_replace(array("\n","\r","\r\n"), "", (get_smsalert_template("template/otp-popup.php", array(), true))).'\';
+            var popup = \''.str_replace(array("\n","\r","\r\n"), "", (smsalert_get_template("template/otp-popup.php", array(), true))).'\';
             jQuery("body").append(popup);
             }
         }, 200);
         ';
 		if ( ! wp_script_is( 'sainlinescript-handle-footer', 'enqueued' ) ) {
-         wp_register_script( 'sainlinescript-handle-footer', '', [], '', true );
+         wp_register_script( 'sainlinescript-handle-footer', '', [], SmsAlertConstants::SA_VERSION, true );
          wp_enqueue_script( 'sainlinescript-handle-footer'  );
 		}		
 		wp_add_inline_script( "sainlinescript-handle-footer", $otp_modal);
@@ -801,7 +898,7 @@ class WooCommerceCheckOutForm extends FormInterface
 		jQuery("input[name=billing_phone]").trigger( "input").trigger( "change");
 		});';
 		if ( ! wp_script_is( 'sainlinescript-handle-footer', 'enqueued' ) ) {
-         wp_register_script( 'sainlinescript-handle-footer', '', [], '', true );
+         wp_register_script( 'sainlinescript-handle-footer', '', [], SmsAlertConstants::SA_VERSION, true );
          wp_enqueue_script( 'sainlinescript-handle-footer'  ); 
 		}
         wp_add_inline_script( "sainlinescript-handle-footer", $inline_script);
@@ -812,7 +909,7 @@ class WooCommerceCheckOutForm extends FormInterface
      *
      * @return void
      */
-    public function myCustomCheckoutFieldProcess()
+    public function myCustomCheckoutFieldProcess($datas)
     {
         $post_verification    = smsalert_get_option('post_order_verification', 'smsalert_general');
         $checkout_otp_enabled = smsalert_get_option('buyer_checkout_otp', 'smsalert_general');
@@ -822,23 +919,23 @@ class WooCommerceCheckOutForm extends FormInterface
             return;
         }
             
-        if (!isset($_REQUEST['order_verify']) ) {
+        if (!isset($datas['order_verify']) ) {
             return;
         }    
 
-        if (! isset($_SESSION[ $this->form_session_var ]) && ! isset($_SESSION[ $this->form_session_var2 ]) && ! isset($_SESSION[ $this->form_session_var3 ]) && ( 'on' !== $checkout_otp_enabled && 'on' === $buyer_checkout_otp && empty($_REQUEST['createaccount']) ) ) {
+        if (! isset($_SESSION[ $this->form_session_var ]) && ! isset($_SESSION[ $this->form_session_var2 ]) && ! isset($_SESSION[ $this->form_session_var3 ]) && ( 'on' !== $checkout_otp_enabled && 'on' === $buyer_checkout_otp && empty($datas['createaccount']) ) ) {
             return;
         }
 
         if ($this->guest_check_out_only && is_user_logged_in() ) {
             return;
         }
-
-        if (empty($_REQUEST['createaccount']) && ! $this->isPaymentVerificationNeeded() ) {
+        $payment_method = ( ! empty($datas['payment_method']) ? sanitize_text_field(wp_unslash($datas['payment_method'])) : $payment_method );
+        if (empty($datas['createaccount']) && ! $this->isPaymentVerificationNeeded($payment_method) ) {
             return;
         }
 
-        if ($this->checkIfVerificationCodeNotEntered() ) {
+        if ($this->checkIfVerificationCodeNotEntered($datas) ) {
             return;
         }
     }
@@ -855,8 +952,6 @@ class WooCommerceCheckOutForm extends FormInterface
         if (! $this->otp_for_selected_gateways ) {
             return true;
         }
-
-        $payment_method = ( ! empty($_POST['payment_method']) ? sanitize_text_field(wp_unslash($_POST['payment_method'])) : $payment_method );
         return in_array($payment_method, $this->payment_methods, true);
     }
 
@@ -904,23 +999,31 @@ class WooCommerceCheckOutForm extends FormInterface
             return;
         }
         $_SESSION['sa_checkout_verified'] = true;
+		$_SESSION['sa_checkout_verified_phone'] = $phone_number;
         if (isset($_SESSION[ $this->form_session_var2 ]) ) {
             wp_send_json(SmsAlertUtility::_create_json_response(__('OTP Validated Successfully.', 'sms-alert'), 'success'));
             $this->unsetOTPSessionVariables();
             exit();
         } elseif (isset($_SESSION[ $this->form_session_var3 ]) ) {
             $order_id = ! empty($_REQUEST['o_id']) ? sanitize_text_field(wp_unslash($_REQUEST['o_id'])) : '';
+			$order_key = isset($_REQUEST['o_key']) ? sanitize_text_field(wp_unslash($_REQUEST['o_key'])) : '';
 			$output = 0;
-			if ( version_compare( WC_VERSION, '8.2', '<' ) ) {
+			if ( version_compare( WC_VERSION, '7.1', '<' ) ) {
 			  $order_phone   = get_post_meta( $order_id, '_billing_phone', true );
-              if(strpos($phone_number, $order_phone) !== false)
+			  $order_phone  = SmsAlertcURLOTP::checkPhoneNos($order_phone);
+              if(!empty($phone_number) && !empty($order_phone) && ($phone_number === $order_phone))
 			  {				  
 			    $output   = update_post_meta($order_id, '_smsalert_post_order_verification', 1);
 			  }
 			} else {
 				$order = wc_get_order( $order_id );
 				$order_phone   = !empty($order->get_billing_phone())?$order->get_billing_phone():$order->get_shipping_phone();
-				if(strpos($phone_number, $order_phone) !== false)
+				$order_phone  = SmsAlertcURLOTP::checkPhoneNos($order_phone);
+				$is_valid_order_key = (
+					! empty($order_key) &&
+					hash_equals((string) $order->get_order_key(), (string) $order_key)
+				);
+				if(!empty($phone_number) && !empty($order_phone) && ($phone_number === $order_phone) && $is_valid_order_key)
 			    {	
 				  $order->update_meta_data( '_smsalert_post_order_verification', 1 );
 				  $output = $order->save();
@@ -1488,7 +1591,7 @@ class WooCommerceCheckOutForm extends FormInterface
 		$order->get_shipping_method()
         );
         $content = str_replace($find, $replace, $content);
-		if ( version_compare( WC_VERSION, '8.2', '<' ) ) {
+		if ( version_compare( WC_VERSION, '7.1', '<' ) ) {
 		    if(!empty($order_variables))
 			{
 				$content = self::saParseOrderVariableData($order_variables, $content);
@@ -1550,7 +1653,12 @@ class WooCommerceCheckOutForm extends FormInterface
      */
     public function sendCustomSms( $data )
     {
-		if(current_user_can('manage_options')&& !empty($_POST['sa_custom_nonce']) && wp_verify_nonce( sanitize_text_field(wp_unslash($_POST['sa_custom_nonce'])), 'sacustom_wp_nonce' ))
+		if (!current_user_can('manage_options')) {
+			wp_send_json_error('Unauthorized', 403);
+		}
+
+		$verify = check_ajax_referer('sacustom_wp_nonce', 'sa_custom_nonce');
+		if($verify)
         {
 			$order_id = empty($_POST['order_id']) ? '' : sanitize_text_field(wp_unslash($_POST['order_id']));
 			$sms_body = empty($_POST['sms_body']) ? '' : sanitize_textarea_field(wp_unslash($_POST['sms_body']));
@@ -2297,7 +2405,19 @@ class WooCommerceCheckOutForm extends FormInterface
             echo "<p class='woocommerce-form-row woocommerce-form-row--wide form-row form-row-wide' style='display:none;'>";
             echo "<input type='hidden' name='billing_phone' class='sa-phone-field' value=" . esc_attr($billing_phone) . '>';
             echo "<input type='hidden' name='billing_email' >";
+			echo wp_kses(
+				wp_nonce_field('sa_post_wp_nonce', 'sa_post_wp_nonce', true, false),
+				array(
+					'input' => array(
+						'type'  => true,
+						'id'    => true,
+						'name'  => true,
+						'value' => true,
+					),
+				)
+			);
             echo "<input type='hidden' name='o_id' value='" . esc_attr($order_id) . "'>";
+            echo "<input type='hidden' name='o_key' value='" . esc_attr($order->get_order_key()) . "'>";
             echo '</p>';
             $this->showValidationButtonOrText(true);
             echo '</form>';
@@ -2595,81 +2715,75 @@ class SA_CodTOPrepaid
     
     
     /**
-     * Send sms function.
-     *
-     * @return void
-     */
-    function sendSms()
-    { 
-        $order_statuses = smsalert_get_option('order_status', 'smsalert_cod_to_prepaid', "processing");
-        
-        $payment_method     = smsalert_get_option('checkout_payment_plans', 'smsalert_cod_to_prepaid', "cod");
-        $notification_enabled = smsalert_get_option('customer_notify', 'smsalert_cod_to_prepaid', 'off');
-        if ('off' === $notification_enabled ) {
-            return;
-        }
+	 * Send sms function.
+	 *
+	 * @return void
+	 */
+	function sendSms()
+	{
+		$order_statuses = smsalert_get_option('order_status', 'smsalert_cod_to_prepaid', "processing");
 
-        global $wpdb;
-     
-        $cron_frequency = CART_CRON_INTERVAL; // pick data from previous CART_CRON_INTERVAL min
-       
-        $scheduler_data = get_option('smsalert_cod_to_prepaid_scheduler');
-        
-        foreach ( $scheduler_data['cron'] as $sdata ) {
-            $datetime = current_datetime();
-			$fromdate = $datetime
+		$payment_method       = smsalert_get_option('checkout_payment_plans', 'smsalert_cod_to_prepaid', "cod");
+		$notification_enabled = smsalert_get_option('customer_notify', 'smsalert_cod_to_prepaid', 'off');
+
+		if ('off' === $notification_enabled) {
+			return;
+		}
+
+		$cron_frequency = CART_CRON_INTERVAL;
+		$scheduler_data = get_option('smsalert_cod_to_prepaid_scheduler');
+
+		if (empty($scheduler_data['cron']) || !is_array($scheduler_data['cron'])) {
+			return;
+		}
+
+		foreach ($scheduler_data['cron'] as $sdata) {
+			$datetime = current_datetime();
+
+			// DateTime::modify() changes the original object, so clone it.
+			$fromdate = (clone $datetime)
 				->modify('-' . (int) $sdata['frequency'] . ' minutes')
 				->format('Y-m-d H:i:s');
 
-			$todate = $datetime
+			$todate = (clone $datetime)
 				->modify('-' . ((int) $sdata['frequency'] + (int) $cron_frequency) . ' minutes')
-				->format('Y-m-d H:i:s');   
-            $rows_to_phone = $wpdb->get_results($wpdb->prepare(
-				"SELECT * 
-				 FROM {$wpdb->posts} AS p 
-				 INNER JOIN {$wpdb->postmeta} AS pm1 ON (p.ID = pm1.post_id)
-				 WHERE (pm1.meta_key = %s AND pm1.meta_value = %s)
-				 AND (p.post_status = %s)
-				 AND (p.post_date >= %s AND p.post_date <= %s)",
-				'_payment_method',
-				$payment_method,
-				strtolower($order_statuses),
-				$todate,
-				$fromdate
-			), ARRAY_A);
+				->format('Y-m-d H:i:s');
 
-            if ($rows_to_phone ) { // If we have new rows in the database
-            
-                $customer_message = $sdata['message'];
-                $frequency_time   = $sdata['frequency'];
-                   
-                if ('' !== $customer_message && 0 !== $frequency_time ) {
-                    $obj = array();
-                    foreach ( $rows_to_phone as $key=>$data ) {    
-                    
-                        $order_id = $data['ID'];
-                        $order      =get_post_custom($order_id); 
-                        
-                        $buyerNumber   =  $order[ '_billing_phone'][0];
-                        
-                        
-                        $sms_data['sms_body'] = $customer_message;
-                        
-                        if (!empty($buyerNumber) && !empty($sms_data['sms_body'])) {
-                            
-                               $buyerMessage  =  WooCommerceCheckOutForm::pharseSmsBody($sms_data, $order_id);
-                                
-                                
-                               do_action('smsalert_send_sms', $buyerNumber, $buyerMessage['sms_body']);
-                        }
-                        
-                    }
-                    
-                    
-                }
-            }
-        }  
-    }
+			$args = array(
+				'payment_method' => $payment_method,
+				'status'         => strtolower($order_statuses),
+				'date_created'   => $todate . '...' . $fromdate,
+				'limit'          => -1,
+				'return'         => 'objects',
+			);
+
+			$rows_to_phone = wc_get_orders($args);
+
+			if (!empty($rows_to_phone)) {
+				$customer_message = $sdata['message'];
+				$frequency_time   = $sdata['frequency'];
+
+				if ('' !== $customer_message && 0 !== (int) $frequency_time) {
+					foreach ($rows_to_phone as $order) {
+
+						// wc_get_orders() with return => objects returns WC_Order objects.
+						$order_id = $order->get_id();
+
+						// HPOS-compatible way to get billing phone.
+						$buyerNumber = $order->get_billing_phone();
+
+						$sms_data['sms_body'] = $customer_message;
+
+						if (!empty($buyerNumber) && !empty($sms_data['sms_body'])) {
+							$buyerMessage = WooCommerceCheckOutForm::pharseSmsBody($sms_data, $order_id);
+
+							do_action('smsalert_send_sms', $buyerNumber, $buyerMessage['sms_body']);
+						}
+					}
+				}
+			}
+		}
+	}
     
     /**
      * Display wp cron warnings function.
@@ -2678,11 +2792,10 @@ class SA_CodTOPrepaid
      */
     function displayWpCronWarnings()
     {
-        global $pagenow;
+        global $pagenow,$plugin_page;
 
         // Checking if we are on open plugin page
-        if ('admin.php' === $pagenow && !empty($_GET['page']) && 'sms-alert' === sanitize_text_field(wp_unslash($_GET['page'])) ) {
-
+        if ('admin.php' === $pagenow && 'sms-alert' === $plugin_page ) {
             // Checking if WP Cron hooks are scheduled
             $missing_hooks = array();
             // $user_settings_notification_frequency = smsalert_get_option('customer_notify','smsalert_abandoned_cart');
@@ -2893,21 +3006,21 @@ class All_Order_List extends WP_List_Table
  *
  * @return void
  */
-function allArderVariableAdminMenu()
+function smsalert_allArderVariableAdminMenu()
 {
-    add_submenu_page('options.php', 'All Order Variable', 'All Order Variable', 'manage_options', 'all-order-variable', 'all_order_variable_page_handler');
+    add_submenu_page('options.php', 'All Order Variable', 'All Order Variable', 'manage_options', 'all-order-variable', 'smsalert_all_order_variable_page_handler');
 }
 
-add_action('admin_menu', 'allArderVariableAdminMenu');
+add_action('admin_menu', 'smsalert_allArderVariableAdminMenu');
 
 /**
  * All order variables page handler.
  *
  * @return void
  */
-function all_order_variable_page_handler()
+function smsalert_all_order_variable_page_handler()
 {
-    global $wpdb;
+    global $wpdb,$plugin_page;
     $table_data = new All_Order_List();
     $data       = $table_data->prepareItems();
 	
@@ -2916,7 +3029,7 @@ function all_order_variable_page_handler()
     <div class="icon32 icon32-posts-post" id="icon-edit"><br></div>
     <h2 class="title">Order List</h2>
     <form id="order-table" method="GET">
-        <input type="hidden" name="page" value="<?php echo empty($_REQUEST['page']) ? '' : esc_attr(sanitize_text_field(wp_unslash($_REQUEST['page']))); ?>"/>
+        <input type="hidden" name="page" value="<?php echo esc_attr($plugin_page); ?>"/>
     <?php 
 	echo wp_kses(
 		wp_nonce_field('sa_var_wp_nonce', 'sa_var_wp_nonce', true, false),

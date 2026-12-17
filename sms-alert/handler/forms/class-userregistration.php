@@ -38,7 +38,13 @@ class UserRegistrationForm extends FormInterface
      */
     private $form_session_var = FormSessionVars::UR_FORM;
     
-    
+	/**
+     * Woocommerce submitted phone
+     *
+     * @var $submitted_phone submitted_phone
+     */
+    private $submitted_phone = '';
+	
     /**
      * Handle OTP form
      *
@@ -48,12 +54,28 @@ class UserRegistrationForm extends FormInterface
     {
         add_filter('user_registration_response_array', array( $this, 'smsalertUrRegistrationValidation' ), 10, 3);
 
-        //add_action( 'user_registration_after_register_user_action', array( $this, 'smsalert_ur_registration_complete' ), 9, 3 );
-
         add_action('user_registration_after_form_fields', array( $this, 'myPredefinedFields' ), 9, 3);
         
         add_filter('sa_get_user_phone_no', array( $this, 'saUpdateBillingPhone' ), 10, 2);
+		add_action( 'user_registration_before_register_user_action', array( $this, 'captureSubmittedPhone' ), 10, 2 );
+		SAVerify::enqueue_otp_js_script();
     }
+	
+	public function captureSubmittedPhone( $valid_form_data, $form_id )
+	{
+		foreach ( (array) $valid_form_data as $key => $item ) {
+			if ( is_array( $item ) ) {
+				$item = (object) $item;
+			}
+			if ( ! is_object( $item ) ) {
+				continue;
+			}
+			$name = isset( $item->field_name ) ? $item->field_name : $key;
+			if ( 'billing_phone' === $name && isset( $item->value ) ) {
+				$this->submitted_phone = sanitize_text_field( $item->value );
+			}
+		}
+	}
     
     /**
      * Add OTP modal and verify button to user registration form
@@ -65,8 +87,7 @@ class UserRegistrationForm extends FormInterface
      */
     public static function myPredefinedFields( $args, $form_id )
     {
-        //echo do_shortcode('[sa_verify phone_selector="#billing_phone" submit_selector= ".ur-submit-button"]');
-        
+		SAVerify::add_shortcode_popup_html();
         $otp_resend_timer = !empty(SmsAlertUtility::get_elementor_data("sa_otp_re_send_timer"))?SmsAlertUtility::get_elementor_data("sa_otp_re_send_timer"):smsalert_get_option('otp_resend_timer', 'smsalert_general', '15'); 
         
         $ug_js = '
@@ -93,14 +114,15 @@ class UserRegistrationForm extends FormInterface
 					}
 			);
 			jQuery(document).on("user_registration_frontend_before_ajax_complete_success_message",
-				function (event, ajax_response, $status) {
-				
+				 function (event, ajax_response, ajaxFlag, $this) {
 					if(!current_form.hasClass("sa_verified"))
 					{
 						var response = JSON.parse(ajax_response.responseText);
 						
 						if("success"==response.result)
 						{
+							
+			                current_form.addClass("sa-otp-initiated");
 							var currentModel 	= jQuery(".modal.smsalertModal");
 							currentModel.find(".otp_input").val("");
 							currentModel.find(".otp-number").val("");
@@ -132,7 +154,11 @@ class UserRegistrationForm extends FormInterface
 					}
 				}
 			);';
-        wp_add_inline_script("sa-handle-footer", $ug_js);
+        if (! wp_script_is('sa-handle-footer') ) {
+			wp_register_script('sa-handle-footer', '', [], SmsAlertConstants::SA_VERSION, true);
+			wp_enqueue_script('sa-handle-footer'); 
+		}
+		wp_add_inline_script("sa-handle-footer", $ug_js);
         
     }
 
@@ -145,13 +171,9 @@ class UserRegistrationForm extends FormInterface
      *
      * @return void
      */
-    public function smsalertUrRegistrationValidation($errors, $form_data, $form_id )
+    public function smsalertUrRegistrationValidation($errors, $form_datas, $form_id )
     {
-		if (!empty($_POST['form_id']) && !empty($_POST['ur_frontend_form_nonce']) && !wp_verify_nonce( sanitize_text_field(wp_unslash($_POST['ur_frontend_form_nonce'])), 'ur_frontend_form_id' . sanitize_text_field(wp_unslash($_POST['form_id'])) ) ) {
-			return $errors;
-		}
-        SmsAlertUtility::checkSession();
-        
+		SmsAlertUtility::checkSession();
         if (!empty($_SESSION['sa_userr_mobile_verified']) ) {
             unset($_SESSION['sa_userr_mobile_verified']);
             return array();
@@ -160,7 +182,6 @@ class UserRegistrationForm extends FormInterface
         if (!empty($errors) ) {
             return $errors;
         }
-        $form_datas = !empty($_POST['form_data'])?json_decode(stripslashes(sanitize_text_field(wp_unslash($_POST['form_data'])))):array();
         $username = '';$email='';$password='';$user_phone='';
         if (!empty($form_datas)) {
             foreach ($form_datas as $form_data) {
@@ -202,10 +223,10 @@ class UserRegistrationForm extends FormInterface
      *
      * @return void
      */
-    public function processFormFields( $username, $email, $errors, $password,$phone_no )
+    public function processFormFields( $username, $email, $errors, $password,$phone_num )
     {
         global $smsalert_phoneLogic;
-        $phone_num = preg_replace('/[^0-9]/', '', $phone_no);
+        $phone_num = preg_replace('/[^0-9]/', '', $phone_num);
 
         if (! isset($phone_num) || ! SmsAlertUtility::validatePhoneNumber($phone_num) ) {
             return new WP_Error('billing_phone_error', str_replace('##phone##', $phone_num, $smsalert_phoneLogic->_get_otp_invalid_format_message()));
@@ -228,22 +249,17 @@ class UserRegistrationForm extends FormInterface
      *
      * @return void
      */
-    public function saUpdateBillingPhone( $billing_phone, $user_id )
-    {
-        if (!empty($_POST['form_id']) && isset($_POST['form_data']) && !empty($_POST['ur_frontend_form_nonce']) && wp_verify_nonce( sanitize_text_field(wp_unslash($_POST['ur_frontend_form_nonce'])), 'ur_frontend_form_id' . sanitize_text_field(wp_unslash($_POST['form_id'])) ) ) {
-            $form_datas = json_decode(stripslashes(sanitize_text_field(wp_unslash($_POST['form_data']))));
-            $user_phone='';
-            if (!empty($form_datas)) {
-                foreach ($form_datas as $form_data) {
-                    if ($form_data->field_name=='billing_phone') {
-                        $user_phone = $form_data->value;
-                    }    
-                }
-            }
-            return ( ! empty($billing_phone) ) ? SmsAlertcURLOTP::checkPhoneNos($billing_phone) : SmsAlertcURLOTP::checkPhoneNos($user_phone);
-        }
-        return $billing_phone;
-    }
+   public function saUpdateBillingPhone( $billing_phone, $user_id )
+	{
+		if ( ! empty( $billing_phone ) ) {
+			return SmsAlertcURLOTP::checkPhoneNos( $billing_phone );
+		}
+		if ( '' !== $this->submitted_phone ) {
+			return SmsAlertcURLOTP::checkPhoneNos( $this->submitted_phone );
+		}
+		return $billing_phone;
+	}
+	
     /**
      * Check your otp setting is enabled or not.
      *

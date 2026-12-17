@@ -67,44 +67,20 @@ class SimplyAppoinments extends FormInterface
 		$format = SSA_Utils::localize_default_date_strings( 'y-m-d H:i:s' );			
 		$form_data['customer_start_date'] = ssa_datetime( $form_data['start_date'] )->setTimezone( $customer_timezone )->format( $format );		
         $bookingStatus      = $appoinmentStatus;
-        $buyer_mob          = $form_data['customer_information']['Phone'];;
+        $buyer_mob          = $form_data['customer_information']['Phone'];
         $booking_id         = $appointment_id;
-        $booking_start      = $form_data['customer_start_date'];;
+        $booking_start      = $form_data['customer_start_date'];
         $customerNotify     = smsalert_get_option('customer_notify', 'smsalert_ssa_general', 'on');
-        global $wpdb;
-        $tableName          = $wpdb->prefix.'smsalert_booking_reminder';
         $source              = 'simply-appointments';
-        $booking_details = $wpdb->get_results($wpdb->prepare(
-				"SELECT *
-				FROM `" . esc_sql($tableName) . "`
-				WHERE booking_id = %d
-				AND source = %s",
-				$booking_id,
-				$source
-			));
+        $booking_details = SMSAlert_DB::getBookingReminderById($booking_id,$source);
         if ($bookingStatus === 'booked' && $customerNotify === 'on') {
             if ($booking_details) {
-                $wpdb->update(
-                    $tableName,
-                    [
-                        'start_date' => $booking_start,
-                        'phone'      => $buyer_mob,
-                    ],
-                    ['booking_id' => $booking_id]
-                );
+               SMSAlert_DB::updateBookingReminder($booking_id,$source,['start_date' => $booking_start,'phone'      => $buyer_mob]);
             } else {
-                $wpdb->insert(
-                    $tableName,
-                    [
-                        'booking_id' => $booking_id,
-                        'phone'      => $buyer_mob,
-                        'source'     => $source,
-                        'start_date' => $booking_start,
-                    ]
-                );
+                SMSAlert_DB::addBookingReminder($booking_id,$source,$booking_start,$buyer_mob);
             }//end if
         } else {
-            $wpdb->delete($tableName, ['booking_id' => $booking_id]);
+            SMSAlert_DB::deleteBookingReminder($booking_id,$source);
         }//end if
 
     }//end setBookingReminder()
@@ -119,10 +95,7 @@ class SimplyAppoinments extends FormInterface
         if (smsalert_get_option('customer_notify', 'smsalert_ssa_general') !== 'on') {
             return;
         }
-        global $wpdb;
         $cronFrequency = BOOKING_REMINDER_CRON_INTERVAL;
-        // pick data from previous CART_CRON_INTERVAL min
-        $tableName     = $wpdb->prefix.'smsalert_booking_reminder';        
         $source        = 'simply-appointments';
         $schedulerData = get_option('smsalert_ssa_reminder_scheduler');
 
@@ -135,19 +108,7 @@ class SimplyAppoinments extends FormInterface
 			$todate = (new DateTimeImmutable($fromdate, wp_timezone()))
 				->modify('+' . $cronFrequency . ' minutes')
 				->format('Y-m-d H:i:s');
-            $rowsToPhone = $wpdb->get_results(
-				$wpdb->prepare(
-					"SELECT *
-					FROM `" . esc_sql($tableName) . "`
-					WHERE start_date > %s
-					AND start_date <= %s
-					AND source = %s",
-					$fromdate,
-					$todate,
-					$source
-				),
-				ARRAY_A
-			);
+            $rowsToPhone = SMSAlert_DB::getBookingReminder($fromdate,$todate,$source);
             if ($rowsToPhone) {    
 
                 // If we have new rows in the database
@@ -159,14 +120,11 @@ class SimplyAppoinments extends FormInterface
                     foreach ($rowsToPhone as $key => $data) {                    
                         $appointment_id               = $data['booking_id'];
                         $obj[$key]['number']   = $data['phone'];
-                        $table_name = $wpdb->prefix . 'ssa_appointments';                        
-                        $form_data = $wpdb->get_row(
-							$wpdb->prepare(
-								"SELECT * FROM `" . esc_sql($table_name) . "` WHERE id = %d",
-								$appointment_id
-							),
-							ARRAY_A
-						);
+						$form_data = array();
+                        if ( class_exists( 'SSA_Appointment_Object' ) ) {
+							$appointment = new SSA_Appointment_Object( $appointment_id );
+							$form_data = (array) $appointment->get_data();
+						}  
                         $appoinmentStatus = '';
                         if (!empty($form_data)) {        
                             $appoinmentStatus = $form_data['status'];
@@ -180,14 +138,7 @@ class SimplyAppoinments extends FormInterface
                         foreach ($rowsToPhone as $data) {
                             $lastMsgCount = $data['msg_sent'];
                             $totalMsgSent = ($lastMsgCount + 1);
-                            $wpdb->update(
-                                $tableName,
-                                ['msg_sent' => $totalMsgSent],
-                                [
-                                    'booking_id' => $data['booking_id'],
-                                    'source'     => $source,
-                                ]
-                            );
+                            SMSAlert_DB::updateBookingReminder($data['booking_id'],$source,['msg_sent' => $totalMsgSent]);
                         }
                     }
                 }//end if
@@ -505,7 +456,7 @@ class SimplyAppoinments extends FormInterface
     public function parseSmsBody($appointment_id,$form_data, $appoinmentStatus, $content=null)
     {
 		$customer_timezone = new DateTimeZone( $form_data['customer_timezone'] );
-		$format = SSA_Utils::localize_default_date_strings( 'y-m-d h:i:s' );			
+		$format = SSA_Utils::localize_default_date_strings( 'y-m-d h:i:s A' );			
 		$form_data['customer_start_date'] = ssa_datetime( $form_data['start_date'] )->setTimezone( $customer_timezone )->format( $format );
 		$appointments = array();        
         foreach ($form_data['customer_information'] as $key=>$val) {

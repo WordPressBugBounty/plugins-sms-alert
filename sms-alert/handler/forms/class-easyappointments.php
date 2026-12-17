@@ -90,45 +90,18 @@ class SA_Easyappointments extends FormInterface
         $bookingStart    = $date .' ' . $time;
         $buyerMob        = $datas['phone'];
         $customerNotify  = smsalert_get_option('customer_notify', 'smsalert_eap_general', 'on');
-        global $wpdb;
-        $tableName       = $wpdb->prefix . 'smsalert_booking_reminder';
         $source          = 'easy-appointments';
         
-        $booking_details = $wpdb->get_results($wpdb->prepare(
-				"SELECT *
-				FROM `" . esc_sql($tableName) . "`
-				WHERE booking_id = %d
-				AND source = %s",
-				$bookingId,
-				$source
-			));
-        
+        $booking_details = SMSAlert_DB::getBookingReminderById($bookingId,$source);
         if ($bookingStatus === 'confirmed' && $customerNotify === 'on') {
             
             if ($booking_details) {
-                
-                $wpdb->update(
-                    $tableName,
-                    array(
-                        'start_date'   => $bookingStart,
-                        'phone'        => $buyerMob
-                    ),
-                    array('booking_id' => $bookingId)
-                );
+                SMSAlert_DB::updateBookingReminder($bookingId,$source,['start_date' => $bookingStart,'phone'=> $buyerMob]);
             } else {
-                
-                $wpdb->insert(
-                    $tableName,
-                    array(
-                        'booking_id'   => $bookingId,
-                        'phone'        => $buyerMob,
-                        'source'       => $source,
-                        'start_date'   => $bookingStart
-                    )
-                );
+                SMSAlert_DB::addBookingReminder($bookingId,$source,$bookingStart,$buyerMob);
             }
         } else {
-            $wpdb->delete($tableName, array('booking_id' => $bookingId));
+			SMSAlert_DB::deleteBookingReminder($bookingId,$source);
         }
     }
 
@@ -145,8 +118,7 @@ class SA_Easyappointments extends FormInterface
         }
     
         global $wpdb;
-        $cronFrequency   = BOOKING_REMINDER_CRON_INTERVAL; // pick data from previous CART_CRON_INTERVAL min
-        $tableName       = $wpdb->prefix . 'smsalert_booking_reminder';
+        $cronFrequency   = BOOKING_REMINDER_CRON_INTERVAL; 
         
         $source          = 'easy-appointments';
         
@@ -163,19 +135,7 @@ class SA_Easyappointments extends FormInterface
 				->modify('+' . $cronFrequency . ' minutes')
 				->format('Y-m-d H:i:s');
             
-            $rowsToPhone = $wpdb->get_results(
-				$wpdb->prepare(
-					"SELECT *
-					FROM `" . esc_sql($tableName) . "`
-					WHERE start_date > %s
-					AND start_date <= %s
-					AND source = %s",
-					$fromdate,
-					$todate,
-					$source
-				),
-				ARRAY_A
-			);
+            $rowsToPhone = SMSAlert_DB::getBookingReminder($fromdate,$todate,$source);
                         
             if ($rowsToPhone) { // If we have new rows in the database
                
@@ -202,13 +162,7 @@ class SA_Easyappointments extends FormInterface
                         foreach ($rowsToPhone as $data) {
                             $lastMsgCount = $data['msg_sent'];
                             $totalMsgSent = $lastMsgCount + 1;
-                            $wpdb->update(
-                                $tableName,
-                                array(
-                                    'msg_sent' => $totalMsgSent
-                                ),
-                                array('booking_id' => $data['booking_id'], 'source' => $source)
-                            );
+							SMSAlert_DB::updateBookingReminder($data['booking_id'],$source,['msg_sent' => $totalMsgSent]);
                         }
                     }
                 }

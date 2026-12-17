@@ -38,6 +38,13 @@ class WpForm extends FormInterface
      * @return void
      */
     private $form_session_var = FormSessionVars::WPFORM;
+	
+	/**
+     * Woocommerce submitted phone
+     *
+     * @var $submitted_phone submitted_phone
+     */
+    private $submitted_phone = '';
 
     /**
      * Handle OTP form
@@ -57,7 +64,7 @@ class WpForm extends FormInterface
         if ($user_authorize->is_user_authorised() ) {
             add_action('wpforms_form_settings_panel_content', array( $this, 'customWpformsFormSettingsPanelContent' ), 10, 1);
             add_filter('wpforms_builder_settings_sections', array( $this, 'customWpformsBuilderSettingsSections' ), 10, 2);
-        }    
+        } 		
     }
     
     /**
@@ -78,6 +85,7 @@ class WpForm extends FormInterface
         }
          
     }
+	
     /**
      * Update phone field
      *
@@ -88,28 +96,13 @@ class WpForm extends FormInterface
      */
     public function saUpdateBillingPhone($billing_phone, $user_id)
     {        
-        $form_id = !empty($_POST['wpforms']['id'])?sanitize_text_field(wp_unslash($_POST['wpforms']['id'])):'';
-        if ($form_id != '') {
-            $form_data = wpforms()->get('form')->get($form_id, ['content_only' => true,]);
-            if (!empty($form_data['settings']['smsalert']['visitor_phone'])) {
-                $phone_field     = $form_data['settings']['smsalert']['visitor_phone'];
-                $phone_field_id  = preg_replace('/[^0-9]/', '', $phone_field);
-                $phone = '';
-                if (! empty($phone_field_id) && !empty($_POST['wpforms']['complete']) ) {
-                    $datas = array();            
-                    foreach (map_deep(wp_unslash($_POST['wpforms']['complete'])) as $key => $field ) {                    
-                        $datas[ '{field_id="' . $key . '"}' ] = $field['value'];                 
-                        if ($phone_field_id == $key ) {
-                               $phone = $field['value'];                        
-                        } 
-                    }
-                }
-                if (!empty($phone)) {
-                    return $phone;
-                }
-            }
-        }
-        return $billing_phone;
+        if ( ! empty( $billing_phone ) ) {
+			return SmsAlertcURLOTP::checkPhoneNos( $billing_phone );
+		}
+		if ( '' !== $this->submitted_phone ) {
+			return SmsAlertcURLOTP::checkPhoneNos( $this->submitted_phone );
+		}
+		return $billing_phone;
     }
     
     /**
@@ -140,35 +133,28 @@ class WpForm extends FormInterface
                 }
             }
         }
-		
+		$form_id = !empty($entry['id'])?$entry['id']:'';
+		if (isset($phone) && SmsAlertUtility::isBlank($phone)) {    $process = wpforms()->obj( 'process' );
+			$process->errors[ $form_id ]['header'] = esc_html__(
+				'Please enter phone number.',
+				'sms-alert'
+			);        
+            return;
+        }
 		if (! SmsAlertcURLOTP::validateCountryCode($phone)) {        
             return;
         }
-        if (isset($_REQUEST['option']) && 'smsalert_wpforms_otp' === sanitize_text_field(wp_unslash($_REQUEST['option']))) {
-            SmsAlertUtility::initialize_transaction($this->form_session_var);
-        } else {
-			$form_id = !empty($entry['id'])?$entry['id']:'';
-            if(isset($_SESSION['sa_wf_form_verified'.$form_id]))
-			{
-				unset($_SESSION['sa_wf_form_verified'.$form_id]);
-				return;
-			}
-			else
-			{
-				$process = wpforms()->obj( 'process' );
-				$process->errors[ $form_id ]['header'] = esc_html__(
-					'Your mobile number is not verified yet. Please verify your mobile number.',
-					'sms-alert'
-				);
-				return;
-			}
-        }        
-        
-        if (isset($phone) && SmsAlertUtility::isBlank($phone)) {            
-            wp_send_json(SmsAlertUtility::_create_json_response(__('Please enter phone number.', 'sms-alert'), SmsAlertConstants::ERROR_JSON_TYPE));
-            exit();
-        }
+		$phone  = SmsAlertcURLOTP::checkPhoneNos($phone);
+		$this->submitted_phone = $phone;
+		
+		$session_key = 'sa_wf_form_verified' . $form_id;
+        SmsAlertUtility::checkSession();
 
+		if (isset($_SESSION[ $session_key ]) && $_SESSION[ $session_key ] === $phone) {
+			unset($_SESSION[ $session_key ]);
+			return;
+		}
+        SmsAlertUtility::initialize_transaction($this->form_session_var);
         return $this->processFormFields($phone,$entry);
             
     }
@@ -256,7 +242,7 @@ class WpForm extends FormInterface
         }
         $inline_script .= '});';
         if (! wp_script_is('sainlinescript-handle-footer', 'enqueued') ) {
-               wp_register_script('sainlinescript-handle-footer', '', [], '', true);
+               wp_register_script('sainlinescript-handle-footer', '', [], SmsAlertConstants::SA_VERSION, true);
                wp_enqueue_script('sainlinescript-handle-footer');
         }        
         wp_add_inline_script("sainlinescript-handle-footer", $inline_script);
@@ -509,7 +495,7 @@ class WpForm extends FormInterface
         $_SESSION['sa_wf_mobile_verified'] = true;
 		if(!empty($extra_data['id']))
 		{
-          $_SESSION['sa_wf_form_verified'.$extra_data['id']] = true;
+          $_SESSION['sa_wf_form_verified'.$extra_data['id']] = $phone_number;
 		}
         if (! empty($extra_data['option']) && $extra_data['option'] === 'smsalert-validate-otp-form' ) {
             wp_send_json(SmsAlertUtility::_create_json_response(__('OTP Validated Successfully.', 'sms-alert'), 'success'));

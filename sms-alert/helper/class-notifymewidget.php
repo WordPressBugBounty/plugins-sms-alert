@@ -35,9 +35,9 @@ if (!defined('ABSPATH')) {
  * @author   SMS Alert <support@cozyvision.com>
  * @license  URI: http://www.gnu.org/licenses/gpl-2.0.html
  * @link     https://www.smsalert.co.in/
- * SANotifyMeWidget class
+ * SMSAlertNotifyMeWidget class
  */
-class SANotifyMeWidget extends Widget_Base
+class SMSAlertNotifyMeWidget extends Widget_Base
 {
     
     /**
@@ -200,8 +200,7 @@ class SANotifyMeWidget extends Widget_Base
                 'name'     => 'form_container_background',
                 'label'    => __('Background', 'sms-alert'),
                 'types'    => ['classic'],
-                'selector' => '{{WRAPPER}} .smsalertnotifyme-widget-wrapper .smsalert_instock_field',
-                'exclude' => ['image'],        
+                'selector' => '{{WRAPPER}} .smsalertnotifyme-widget-wrapper .smsalert_instock_field'       
             ]
         );   
         

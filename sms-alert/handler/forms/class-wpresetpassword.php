@@ -55,21 +55,6 @@ class WPResetPassword extends FormInterface
         $this->phone_number_key = 'billing_phone';
         add_action('lostpassword_post', array( $this, 'startSmsalertResetPasswordProcess' ), 10, 2);
         wp_enqueue_style('wpv_sa_common_style', SA_MOV_CSS_URL, array(), SmsAlertConstants::SA_VERSION, false);
-        $this->routeData();
-    }
-
-    /**
-     * Handle post data via ajax submit
-     *
-     * @return void
-     */
-    public function routeData()
-    {
-		SmsAlertUtility::checkSession();
-		if (! empty($_REQUEST['option']) && (sanitize_text_field(wp_unslash($_REQUEST['option'])) === 'smsalert-change-password-form') && isset($_SESSION[ $this->form_session_var ]) && strcasecmp(sanitize_text_field($_SESSION[ $this->form_session_var ]), 'validated') === 0 ) {
-            $this->handleSmsalertChangedPwd($_POST);
-        }
-		session_write_close();
     }
 
     /**
@@ -85,74 +70,6 @@ class WPResetPassword extends FormInterface
     }
 
     /**
-     * Handle submission of posted data
-     *
-     * @param array $post_data posted by user.
-     *
-     * @return void
-     */
-    public function handleSmsalertChangedPwd( $post_data )
-    {
-        SmsAlertUtility::checkSession();
-        $error            = '';
-        $new_password     = ! empty($post_data['smsalert_user_newpwd']) ? $post_data['smsalert_user_newpwd'] : '';
-        $confirm_password = ! empty($post_data['smsalert_user_cnfpwd']) ? $post_data['smsalert_user_cnfpwd'] : '';
-
-        if (empty($new_password) ) {
-            $error = __('Please enter your password.', 'sms-alert');
-        }
-        if ($new_password !== $confirm_password ) {
-            $error = __('Passwords do not match.', 'sms-alert');
-        }
-        if (! empty($error) ) {
-            smsalertAskForResetPassword(
-                isset($_SESSION['user_login'])?sanitize_text_field($_SESSION['user_login']):'',
-                isset($_SESSION['phone_number_mo'])?sanitize_text_field($_SESSION['phone_number_mo']):'',
-                $error,
-                'phone',
-                false
-            );
-        }
-		if (empty($_SESSION['sa_rp_user_id'])) {
-			return;
-		}
-        $user    = get_user_by('ID', sanitize_text_field($_SESSION['sa_rp_user_id']));
-		if (! $user ) {
-			$this->unsetOTPSessionVariables();
-			return;
-		}
-
-		$verified_phone = isset($_SESSION['sa_rp_mobile'])
-			? SmsAlertcURLOTP::checkPhoneNos(sanitize_text_field($_SESSION['sa_rp_mobile']))
-			: '';
-
-		$account_phone = get_user_meta(
-			$user->ID,
-			$this->phone_number_key,
-			true
-		);
-
-		$account_phone = SmsAlertcURLOTP::checkPhoneNos($account_phone);
-
-		if (empty($verified_phone) || empty($account_phone) || $verified_phone !== $account_phone) {
-			$this->unsetOTPSessionVariables();
-
-			smsalertAskForResetPassword(
-				isset($_SESSION['user_login'])?sanitize_text_field($_SESSION['user_login']):'',
-                isset($_SESSION['phone_number_mo'])?sanitize_text_field($_SESSION['phone_number_mo']):'',
-				__('Phone number verification failed. Please try again.', 'sms-alert'),
-				'phone',
-				false
-			);
-			return;
-		}
-        $this->unsetOTPSessionVariables();
-        reset_password($user, $new_password);
-        wp_safe_redirect(add_query_arg('password-reset', 'true', wc_get_page_permalink('myaccount')));
-        exit;
-    }
-
-    /**
      * Start SMSAlert Reset Password Process
      *
      * @param array  $errors    Errors array.
@@ -162,6 +79,15 @@ class WPResetPassword extends FormInterface
      */
     public function startSmsalertResetPasswordProcess( $errors, $user_data = array() )
     {
+		$nonce_value = '';
+		if ( isset( $_REQUEST['woocommerce-lost-password-nonce'] ) ) {
+			$nonce_value = sanitize_text_field( wp_unslash( $_REQUEST['woocommerce-lost-password-nonce'] ) );
+		} elseif ( isset( $_REQUEST['_wpnonce'] ) ) {
+			$nonce_value = sanitize_text_field( wp_unslash( $_REQUEST['_wpnonce'] ) );
+		}
+		if ( ! wp_verify_nonce( $nonce_value, 'lost_password' ) ) {
+			return;
+		}
         SmsAlertUtility::checkSession();
         $user_login = '';
         if (!$user_data) {
@@ -179,7 +105,7 @@ class WPResetPassword extends FormInterface
 			   $errors->add('error', __( 'Multiple accounts are associated with this mobile number. Please contact the site administrator.', 'sms-alert' ));
 			   return false;	
 			}
-			$user_id = ( ! empty($results) ) ? $results[0]->user_id : 0;
+			$user_id = ( ! empty($results) ) ? $results[0] : 0;
 			$user_info = get_userdata($user_id);
 			$user_login = $user_info->data->user_login;
         }
@@ -256,13 +182,13 @@ class WPResetPassword extends FormInterface
         }
 		$_SESSION[ $this->form_session_var ] = 'validated';
 		$_SESSION['sa_rp_mobile'] = $phone_number;
-        smsalertAskForResetPassword(
-            isset($_SESSION['user_login'])?sanitize_text_field($_SESSION['user_login']):'',
-            isset($_SESSION['phone_number_mo'])?sanitize_text_field($_SESSION['phone_number_mo']):'',
-            __('Please change Your password', 'sms-alert'),
-            'phone',
-            false
-        );
+		if(isset($_SESSION['sa_rp_user_id']))
+		{
+			$user_data = get_userdata(sanitize_text_field($_SESSION['sa_rp_user_id']));
+			$reset_key =  get_password_reset_key( $user_data );
+			wp_safe_redirect(add_query_arg( array( 'key' => $reset_key, 'id' => $user_data->data->ID, 'login' => $user_data->data->user_login ), wc_get_endpoint_url( 'lost-password', '', wc_get_page_permalink( 'myaccount' ) ) ));
+			exit();
+		}
     }
 
     /**

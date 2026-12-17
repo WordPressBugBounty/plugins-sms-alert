@@ -43,21 +43,14 @@ class Wpmember extends FormInterface
      *
      * @var stirng
      */
-    private $form_phone_ver = FormSessionVars::WPM_PHONE_VER;
-
-    /**
-     * Phone Field Key.
+    private $form_session_var2 = FormSessionVars::WPM_PHONE_VER;
+	
+	/**
+     * Woocommerce submitted phone
      *
-     * @var stirng
+     * @var $submitted_phone submitted_phone
      */
-    private $phone_field_key = 'phone1';
-
-    /**
-     * Phone Form id.
-     *
-     * @var stirng
-     */
-    private $phone_form_id = 'input[name=phone1]';
+    private $submitted_phone = '';
 
     /**
      * Handle OTP form
@@ -68,68 +61,28 @@ class Wpmember extends FormInterface
     {
         add_filter('wpmem_register_form_rows', array( $this, 'wpmemberAddButton' ), 99, 2);
         add_action('wpmem_pre_register_data', array( $this, 'validateWpmemberSubmit' ), 99, 1);
-        add_filter('wpmem_admin_tabs', array( $this, 'wpmemAddSmsalertTab' ), 99, 1);
-        add_action('wpmem_admin_do_tab', array( $this, 'wpmemSmsalertPanel' ), 999, 1);
-        $this->routeData();
+		add_filter('sa_get_user_phone_no', array( $this, 'saUpdateBillingPhone' ), 10, 2); 
     }
-
-    /**
-     * Add Tab in smsalert settings at backend
+	
+	    /**
+     * Update phone field
      *
-     * @param array $tabs get tabs data from filter.
-     *
-     * @return array
-     */
-    public function wpmemAddSmsalertTab( $tabs )
-    {
-        return array_merge($tabs, array( 'smsalert' => __('SMSAlert', 'sms-alert') ));
-    }
-
-    /**
-     * Show Settings for OTP at wp member form settings
+     * @param string $billing_phone billing phone
+     * @param int    $user_id       user id
      *
      * @return void
      */
-    public function wpmemSmsalertPanel()
+    public function saUpdateBillingPhone($billing_phone, $user_id)
     {
-        echo '<div id="smsalert-wpmem-panel" >
-			<h3>OTP FOR WPMember FORM</h3>
-	<fieldset>
-		<legend>Please follow the below steps to enable OTP for WP Member Registration Form:</legend>
-		
-					<ol >
-						<li>
-							Enable phone field with meta key <strong>phone1</strong> for your form and keep it required.
-						</li>
-						<li>
-							Create a new text field for Verification Code with meta key <strong>smsalert_customer_validation_otp_token</strong>.
-						</li>
-					</ol>
-					
-			</fieldset>
-			
-			<hr/>
-			</div>
-			';
+       if ( ! empty( $billing_phone ) ) {
+			return SmsAlertcURLOTP::checkPhoneNos( $billing_phone );
+		}
+		if ( '' !== $this->submitted_phone ) {
+			return SmsAlertcURLOTP::checkPhoneNos( $this->submitted_phone );
+		}
+		return $billing_phone;
     }
-
-    /**
-     * Handle post data via ajax submit
-     *
-     * @return void
-     */
-    public function routeData()
-    {
-        if (! array_key_exists('option', $_REQUEST) ) {
-            return;
-        }
-        switch ( trim(sanitize_text_field(wp_unslash($_REQUEST['option']))) ) {
-        case 'smsalert-wpmember-form':
-            $this->handleWpMemberForm($_POST);
-            break;
-        }
-    }
-
+   
     /**
      * Check your otp setting is enabled or not.
      *
@@ -141,51 +94,7 @@ class Wpmember extends FormInterface
         $islogged       = $user_authorize->is_user_authorised();
         return ( $islogged && smsalert_get_option('buyer_signup_otp', 'smsalert_general') === 'on' ) ? true : false;
     }
-
-    /**
-     * Handle wp memeber form using posted data.
-     *
-     * @param array $data posted data.
-     *
-     * @return void
-     */
-    public function handleWpMemberForm( $data )
-    {
-        SmsAlertUtility::checkSession();
-        SmsAlertUtility::initialize_transaction($this->form_session_var);
-
-        $this->processPhoneAndStartOTPVerificationProcess($data);
-        $this->sendErrorMessageIfOTPVerificationNotStarted();
-    }
-
-    /**
-     * Process Phone And Start OTP VerificationProcess.
-     *
-     * @param array $data posted data.
-     *
-     * @return void
-     */
-    public function processPhoneAndStartOTPVerificationProcess( $data )
-    {
-        if (! array_key_exists('user_phone', $data) || ! isset($data['user_phone']) ) {
-            return;
-        }
-
-        $_SESSION[ $this->form_phone_ver ] = $data['user_phone'];
-        smsalert_site_challenge_otp(null, '', null, $data['user_phone'], 'phone', null, null, false);
-    }
-
-
-    /**
-     * Send Error Message If OTP Verification Not Started.
-     *
-     * @return void
-     */
-    public function sendErrorMessageIfOTPVerificationNotStarted()
-    {
-        wp_send_json(SmsAlertUtility::_create_json_response(__('Please enter the verification code sent to your phone.', 'sms-alert'), SmsAlertConstants::ERROR_JSON_TYPE));
-    }
-
+    
     /**
      * Add wpmember button to form.
      *
@@ -196,12 +105,7 @@ class Wpmember extends FormInterface
      */
     public function wpmemberAddButton( $rows, $tag )
     {
-        foreach ( $rows as $key => $field ) {
-            if ('phone1' === $key ) {
-                $rows[ $key ]['field'] .= $this->addShortcodeToWpmember('phone', $field['meta']);
-                break;
-            }
-        }
+		echo do_shortcode('[sa_verify phone_selector="#billing_phone" submit_selector= ".button_div .buttons"]');
         return $rows;
     }
 
@@ -214,67 +118,50 @@ class Wpmember extends FormInterface
      */
     public function validateWpmemberSubmit( $fields )
     {
-        global $wpmem_themsg;
-        SmsAlertUtility::checkSession();
-
-        if (! $this->validateSubmitted($fields) ) {
-            return;
-        }
-
-        do_action('smsalert_validate_otp', null, $fields['smsalert_customer_validation_otp_token']);
-    }
-
-    /**
-     * Validate submitted otp.
-     *
-     * @param array $fields form fields.
-     *
-     * @return bool
-     */
-    public function validateSubmitted( $fields )
-    {
-        global $smsalert_wpmem_themsg;
-        SmsAlertUtility::checkSession();
-        if (array_key_exists($this->form_phone_ver, $_SESSION) && strcasecmp(sanitize_text_field($_SESSION[ $this->form_phone_ver ]), $fields[ $this->phone_field_key ]) !== 0 ) {
-            $smsalert_wpmem_themsg = __('Invalid one time passcode. Please enter a valid passcode.', 'sms-alert');
-            return false;
-        } else {
-            return true;
-        }
-    }
-
-    /**
-     * Add smsalert shortcode to wp member form.
-     *
-     * @param string $sa_type button label.
-     * @param string $field   form field.
-     *
-     * @return string
-     */
-    public function addShortcodeToWpmember( $sa_type, $field )
-    {
-        $field_content  = "<div style='margin-top: 2%;'><button type='button' class='button alt' style='width:100%;";
-        $field_content .= "font-family: Roboto;font-size: 12px !important;' id='smsalert_otp_token_submit' ";
-        $field_content .= "title='Please Enter an '" . $sa_type . "'to enable this.'>Click Here to Verify " . $sa_type . '</button></div>';
-        $field_content .= "<div style='margin-top:2%'><div id='salert_message' hidden='' style='background-color: #f7f6f7;padding: ";
-        $field_content .= "1em 2em 1em 3.5em;'></div></div>";
+        $phone = ( ! empty($fields['billing_phone']) ) ?sanitize_text_field(wp_unslash($fields['billing_phone'])) : '';
+		$phone  = SmsAlertcURLOTP::checkPhoneNos($phone);
+		$this->submitted_phone = $phone;
+        global $smsalert_phoneLogic,$wpmem_themsg;
         
-        $inline_script = 'document.addEventListener("DOMContentLoaded", function() {jQuery("input[name=' . $field . ']").addClass("phone-valid");jQuery(document).ready(function(){jQuery("#smsalert_otp_token_submit").click(function(o){ 
-		var e=(typeof sa_otp_settings  != "undefined" && sa_otp_settings["show_countrycode"]=="on") ? jQuery("input[name=' . $field . ']:hidden").val() : jQuery("input[name=' . $field . ']").val(); jQuery("#salert_message").empty(),jQuery("#salert_message").append("Sending OTP...");
-		jQuery("#salert_message").show(),jQuery.ajax({url:"' . site_url() . '/?option=smsalert-wpmember-form",type:"POST",
-        data:{user_' . $sa_type . ':e},crossDomain:!0,dataType:"json",success:function(o){ if(o.result=="success"){
-			jQuery("#salert_message").empty();
-		    jQuery("#salert_message").append(o.message);
-            jQuery("#salert_message").css("border-top","3px solid green");jQuery("input[name=email_verify]").focus();
-		}else{
-           jQuery("#salert_message").empty(),jQuery("#salert_message").append(o.message),jQuery("#salert_message").css("border-top","3px solid red");
-		jQuery("input[name=phone_verify]").focus()} ;},error:function(o,e,n){}})});});});';
-        if (! wp_script_is('sainlinescript-handle-footer', 'enqueued') ) {
-            wp_register_script('sainlinescript-handle-footer', '', [], '', true);
-            wp_enqueue_script('sainlinescript-handle-footer');
-        }        
-        wp_add_inline_script("sainlinescript-handle-footer", $inline_script);
-        return $field_content;
+        SmsAlertUtility::checkSession();
+        if (isset($_SESSION['sa_wp_mobile_verified']) && $_SESSION['sa_wp_mobile_verified'] === $phone) {       
+            unset($_SESSION['sa_wp_mobile_verified']);
+            return ;
+        } 
+		
+        SmsAlertUtility::initialize_transaction($this->form_session_var2);
+		
+        if (! isset($phone) || ! SmsAlertUtility::validatePhoneNumber($phone)) {            
+            $wpmem_themsg =  str_replace('##phone##', SmsAlertcURLOTP::checkPhoneNos($phone), $smsalert_phoneLogic->_get_otp_invalid_format_message());
+            return;
+        } 
+                   
+        if (smsalert_get_option('allow_multiple_user', 'smsalert_general') !== 'on' && ! SmsAlertUtility::isBlank($phone) ) {    
+            $getusers = SmsAlertUtility::getUsersByPhone('billing_phone', $phone);
+            if (count($getusers) > 0 ) {  
+                $wpmem_themsg =  __('An account is already registered with this mobile number!', 'sms-alert');
+                return;
+            }            
+        }
+        return $this->processFormFields($fields['username'], $fields['user_email'], '', $phone);
+    }
+
+    /**
+     * Initialise the otp verification.
+     *
+     * @param string $username username
+     * @param string $email    email
+     * @param string $password password
+     * @param string $phone    phone
+     *
+     * @return array
+     */    
+    public function processFormFields($username, $email, $password, $phone)
+    {
+        global $smsalert_phoneLogic;
+        $extra_data= null;       
+        $phone = preg_replace('/[^0-9]/', '', $phone);
+        smsalert_site_challenge_otp('test', $email, $password, $phone, 'phone', $extra_data);
     }
 
     /**
@@ -288,12 +175,16 @@ class Wpmember extends FormInterface
      */
     public function handle_failed_verification( $user_login, $user_email, $phone_number, $extra_data )
     {
-        global $smsalert_wpmem_themsg;
         SmsAlertUtility::checkSession();
-        if (! isset($_SESSION[ $this->form_session_var ]) ) {
+        if (! isset($_SESSION[ $this->form_session_var ]) && ! isset($_SESSION[ $this->form_session_var2 ])) {
             return;
         }
-        $smsalert_wpmem_themsg = SmsAlertUtility::_get_invalid_otp_method();
+        if (isset($_SESSION[ $this->form_session_var ]) ) {
+            smsalert_site_otp_validation_form($user_login, $user_email, $phone_number, SmsAlertUtility::_get_invalid_otp_method(), 'phone', false);
+        }
+        if (isset($_SESSION[ $this->form_session_var2 ])) {
+            wp_send_json(SmsAlertUtility::_create_json_response(__('Invalid one time passcode. Please enter a valid passcode.', 'sms-alert'), 'error'));
+        }
     }
 
     /**
@@ -310,11 +201,14 @@ class Wpmember extends FormInterface
      */
     public function handle_post_verification( $redirect_to, $user_login, $user_email, $password, $phone_number, $extra_data )
     {
-        SmsAlertUtility::checkSession();
-        if (! isset($_SESSION[ $this->form_session_var ]) ) {
+         SmsAlertUtility::checkSession();
+        if (! isset($_SESSION[ $this->form_session_var ]) && ! isset($_SESSION[ $this->form_session_var2 ])) {
             return;
+        }        
+         $_SESSION['sa_wp_mobile_verified'] = $phone_number;  
+         if (isset($_SESSION[ $this->form_session_var2 ])) {
+            wp_send_json(SmsAlertUtility::_create_json_response(__('OTP Validated Successfully.', 'sms-alert'), 'success'));
         }
-        $this->unsetOTPSessionVariables();
     }
 
     /**
@@ -325,7 +219,7 @@ class Wpmember extends FormInterface
     public function unsetOTPSessionVariables()
     {
         unset($_SESSION[ $this->form_session_var ]);
-        unset($_SESSION[ $this->form_phone_ver ]);
+        unset($_SESSION[ $this->form_session_var2 ]);
     }
 
     /**
@@ -338,7 +232,7 @@ class Wpmember extends FormInterface
     public function is_ajax_form_in_play( $is_ajax )
     {
         SmsAlertUtility::checkSession();
-        return isset($_SESSION[ $this->form_session_var ]) ? true : $is_ajax;
+        return isset($_SESSION[ $this->form_session_var2 ]) ? true : $is_ajax;
     }
 
     /**

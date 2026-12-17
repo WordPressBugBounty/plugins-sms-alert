@@ -87,15 +87,10 @@ class smsalert_Setting_Options
         add_action('admin_notices', __CLASS__ . '::showPlayGroundNotices');
 		
         self::smsalertDashboardSetup();
-        self::resetOTPModalStyle();
+        add_action('init', array(__CLASS__, 'resetOTPModalStyle'));
         $current_user_is_admin = current_user_can('manage_options');
         if (array_key_exists('option', $_GET) && $current_user_is_admin && !empty($_GET['nonce']) && wp_verify_nonce( sanitize_text_field(wp_unslash($_GET['nonce'])), 'smsalert-nonce' ) ) {
             switch ( trim(sanitize_text_field(wp_unslash($_GET['option']))) ) {
-            case 'smsalert-woocommerce-senderlist':
-                $user = isset($_GET['user']) ? sanitize_text_field(wp_unslash($_GET['user'])) : '';
-                $pwd  = isset($_GET['pwd']) ? sanitize_text_field(wp_unslash($_GET['pwd'])) : '';
-                wp_send_json(SmsAlertcURLOTP::getSenderids($user, $pwd));
-                exit;
             case 'smsalert-woocommerce-creategroup':
                 SmsAlertcURLOTP::creategrp();
                 wp_send_json(SmsAlertcURLOTP::groupList());
@@ -114,7 +109,26 @@ class smsalert_Setting_Options
                 break;				
             }
         }
+		add_action( 'wp_ajax_smsalert_woocommerce_senderlist', __CLASS__ . '::smsalert_senderlist_ajax' );
     }
+	
+	/**
+     * Get sender list.
+     *
+     * @return json
+     */
+	public static function smsalert_senderlist_ajax() {
+		$verify = check_ajax_referer('smsalert-nonce', 'nonce', false);
+        if ($verify && current_user_can('manage_options')) {
+			$user = isset( $_POST['user'] )? sanitize_text_field( wp_unslash( $_POST['user'] ) ): '';
+            $pwd = isset( $_POST['pwd'] )?sanitize_text_field(wp_unslash( $_POST['pwd'] )): '';
+            wp_send_json(SmsAlertcURLOTP::getSenderids($user, $pwd));
+        }
+		else
+		{
+			wp_send_json_error( 'Unauthorized access.', 403 );
+		}
+	}
 
     /**
      * Triggers when woocommerce is loaded.
@@ -169,12 +183,18 @@ class smsalert_Setting_Options
      *
      * @return array
      */
-    private static function resetOTPModalStyle()
+    public static function resetOTPModalStyle()
     {
 		$current_user_is_admin = current_user_can('manage_options');
         if (!empty($_GET['action']) && $_GET['action']=='reset_style' && $current_user_is_admin && !empty($_GET['nonce']) && wp_verify_nonce( sanitize_text_field(wp_unslash($_GET['nonce'])), 'smsalert-nonce' ) ) {           
             $post_name = !empty($_GET['postname'])?trim(sanitize_text_field(wp_unslash($_GET['postname']))):'';            
-            $page = get_page_by_title($post_name, OBJECT, 'sms-alert');
+            $pages = get_posts( array(
+				'post_type'      => 'sms-alert',
+				'title'          => $post_name,
+				'post_status'    => 'any',
+				'posts_per_page' => 1,
+			) );
+			$page = ! empty( $pages ) ? $pages[0] : null;
             
             if (!empty($page)) {
                 $post_ids       = $page->ID;
@@ -257,9 +277,9 @@ class smsalert_Setting_Options
      */
     public static function showPlayGroundNotices()
     {
-		global $pagenow;
+		global $pagenow,$plugin_page;
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- This hook only displays admin notices; it does not process form submissions.
-		if ('admin.php' === $pagenow && !empty($_GET['page']) && ('sms-alert' === sanitize_text_field(wp_unslash($_GET['page']))) && !empty($_SERVER['HTTP_HOST']) && ($_SERVER['HTTP_HOST'] == 'playground.wordpress.net') ) {
+		if ('admin.php' === $pagenow && ('sms-alert' === $plugin_page) && !empty($_SERVER['HTTP_HOST']) && ($_SERVER['HTTP_HOST'] == 'playground.wordpress.net') ) {
 		$sandbox_mode = get_option('smsalert_sandbox_mode', 0);	
         ?>
 		<div class="notice notice-warning">
@@ -415,12 +435,12 @@ class smsalert_Setting_Options
     public static function save()
     {
         $verify = check_ajax_referer('wp_save_sms_alert_settings_nonce', 'save_sms_alert_settings_nonce', false);
-        if (!$verify) {
+        if (!$verify || !current_user_can('manage_options')) {
             wp_safe_redirect(admin_url('admin.php?page=sms-alert&m=1'));
             exit;
         }
-        $_POST = smsalert_sanitize_array($_POST);
-        self::saveSettings($_POST);
+        $data = smsalert_sanitize_array($_POST);
+        self::saveSettings($data);
     }
 
     /**
@@ -432,12 +452,11 @@ class smsalert_Setting_Options
      */
     public static function saveSettings( $option )
     {
-		$verify = check_ajax_referer('smsalert_wp_settings_nonce', 'smsalert_settings_nonce', false);
-        if (empty($_POST) || !$verify) {
+        if (empty($option)) {
             return false;
         }
 
-        $reset_settings = ( ! empty($_POST['smsalert_reset_settings']) && ( 'on' === $_POST['smsalert_reset_settings'] ) ) ? true : false;
+        $reset_settings = ( ! empty($option['smsalert_reset_settings']) && ( 'on' === $option['smsalert_reset_settings'] ) ) ? true : false;
 
         $defaults = array(
         'smsalert_gateway'              => array(
@@ -510,8 +529,8 @@ class smsalert_Setting_Options
         );
 
         $defaults = apply_filters('smsalertDefaultSettings', $defaults);
-        $_POST['smsalert_general']['checkout_payment_plans'] = isset($_POST['smsalert_general']['checkout_payment_plans']) ? maybe_serialize(wp_unslash($_POST['smsalert_general']['checkout_payment_plans'])) : array();
-        $options = array_replace_recursive($defaults, array_intersect_key($_POST, $defaults));
+        $option['smsalert_general']['checkout_payment_plans'] = isset($option['smsalert_general']['checkout_payment_plans']) ? $option['smsalert_general']['checkout_payment_plans'] : array();
+        $options = array_replace_recursive($defaults, array_intersect_key($option, $defaults));
 
         foreach ( $options as $name => $value ) {
             if ($reset_settings ) {
@@ -626,17 +645,6 @@ class smsalert_Setting_Options
             <div class="SMSAlert_box SMSAlert_settings_box">
                 <div class="SMSAlert_nav_tabs">
         <?php
-		echo wp_kses(
-			wp_nonce_field('smsalert_wp_settings_nonce', 'smsalert_settings_nonce', true, false),
-			array(
-				'input' => array(
-					'type'  => true,
-					'id'    => true,
-					'name'  => true,
-					'value' => true,
-				),
-			)
-		);
         $params = array(
          'hasWoocommerce'     => $has_woocommerce,
          'hasWPmembers'       => $has_w_p_members,
@@ -646,7 +654,7 @@ class smsalert_Setting_Options
          'hasCartBounty'      => $has_cart_bounty,
          'hasBookingCalendar' => $has_booking_calendar,		
         );
-        get_smsalert_template('views/smsalert_nav_tabs.php', $params);
+        smsalert_get_template('views/smsalert_nav_tabs.php', $params);
         ?>
                 </div>
                 <div>
@@ -666,7 +674,7 @@ class smsalert_Setting_Options
          'hasEMBookings'     => $has_e_m_bookings,
          'smsalert_disablePlayground' => $smsalert_disablePlayground
         );
-        get_smsalert_template('views/smsalert_general_tab.php', $params);
+        smsalert_get_template('views/smsalert_general_tab.php', $params);
         ?>
                     </div>
                     <!--/-general tab-->
@@ -702,7 +710,7 @@ class smsalert_Setting_Options
                                 <section id="<?php echo esc_attr(strtolower(str_replace(' ', '_', $in_tab['title'])) . str_replace(' ', '_', $tab['nav'])); ?>" class="tab-panel">
                     <?php
                     if (is_array($in_tab['tabContent']) ) {
-                        get_smsalert_template($in_tab['filePath'], $in_tab['tabContent']);
+                        smsalert_get_template($in_tab['filePath'], $in_tab['tabContent']);
                     } else {
                         echo ( ! empty($in_tab['tabContent']) ) ? wp_kses_post($in_tab['tabContent']) : '';
                     }
@@ -740,7 +748,7 @@ class smsalert_Setting_Options
                     <div class="SMSAlert_nav_box SMSAlert_nav_<?php echo esc_attr($tab['tab_section']); ?>_box <?php echo esc_attr($tab['tab_section']); ?>">
                 <?php
                 if (is_array($tab['tabContent']) ) {
-                    get_smsalert_template($tab['filePath'], $tab['tabContent']);
+                    smsalert_get_template($tab['filePath'], $tab['tabContent']);
                 } else {
                     echo ( ! empty($tab['tabContent']) ) ? wp_kses_post($tab['tabContent']) : '';
                 }
@@ -803,7 +811,7 @@ class smsalert_Setting_Options
 		  'smsalert_disablePlayground'               => $smsalert_disablePlayground
         );
 
-        get_smsalert_template('views/otp-section-template.php', $params);
+        smsalert_get_template('views/otp-section-template.php', $params);
         ?>
                     </div>
                     <!--/-otp_section tab-->
@@ -1063,7 +1071,7 @@ class smsalert_Setting_Options
                         </div>
                         </div><!--/-credit tab-->
                     <div class="SMSAlert_nav_box SMSAlert_nav_support_box support"><!--support tab-->
-         <?php get_smsalert_template('views/support.php', array()); ?>
+         <?php smsalert_get_template('views/support.php', array()); ?>
                     </div><!--/-support tab-->
                     <script>
                     jQuery('.more_tab a').click(function(){
@@ -1114,7 +1122,7 @@ class smsalert_Setting_Options
         'modal_footer' => '<button type="button" data-dismiss="sa-modal" class="button button-danger" id="sconfirmed">Yes</button>
 				<button type="button" data-dismiss="sa-modal" class="button button-primary btn_cancel">No</button>',
         );
-        get_smsalert_template('views/alert-modal.php', $params);
+        smsalert_get_template('views/alert-modal.php', $params);
         $params = array(
         'modal_id'     => 'smsalert_reset_modal',
         'modal_title'  => __('Are you sure?', 'sms-alert'),
@@ -1122,7 +1130,7 @@ class smsalert_Setting_Options
         'modal_footer' => '<button type="button" data-dismiss="sa-modal" class="button button-danger" id="confirmed">Yes</button>
 				<button type="button" data-dismiss="sa-modal" class="button button-primary btn_cancel">No</button>',
         );
-        get_smsalert_template('views/alert-modal.php', $params);
+        smsalert_get_template('views/alert-modal.php', $params);
         add_action('admin_footer', array( 'SAVerify', 'add_shortcode_popup_html' )); 
         wp_localize_script(
             'admin-smsalert-scripts',
@@ -1149,7 +1157,7 @@ class smsalert_Setting_Options
         'modal_body'   => '',
         'modal_footer' => '<button type="button" data-dismiss="sa-modal" class="button button-primary btn_cancel">OK</button>',
         );
-        get_smsalert_template('views/alert-modal.php', $params);
+        smsalert_get_template('views/alert-modal.php', $params);
         ?>
         <!--/-Choose otp token  modal-->
         <?php

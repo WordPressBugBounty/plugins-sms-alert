@@ -25,7 +25,7 @@ if (! is_plugin_active('woocommerce/woocommerce.php') ) {
  * @author   SMS Alert <support@cozyvision.com>
  * @license  URI: http://www.gnu.org/licenses/gpl-2.0.html
  * @link     https://www.smsalert.co.in/
- * SA_Abandoned_Cart class.
+ * Sa_Backinstock class.
  */
 class Sa_Backinstock
 {
@@ -56,7 +56,25 @@ class Sa_Backinstock
 			} else {
 				add_action('woocommerce_simple_add_to_cart',array( $this, 'displayInSimpleProduct' ),63);
 			}
-            $this->handleSubcribeRequest($_REQUEST);
+            add_action('rest_api_init', function () {
+				register_rest_route('smsalert/v1', '/smsalertbackinstock', array(
+					'methods'             => 'POST',
+					'callback'            => array($this, 'handleSubcribeRequest'),
+					'permission_callback' => '__return_true',
+				));
+			});
+			add_action( 'init', function () {
+				foreach ( array( 'smsalert_subscribed', 'smsalert_msgsent', 'sa_general_error' ) as $status ) {
+					register_post_status( $status, array(
+						'label'                     => $status,
+						'public'                    => false,
+						'internal'                  => true,
+						'exclude_from_search'       => true,
+						'show_in_admin_all_list'    => false,
+						'show_in_admin_status_list' => false,
+					) );
+				}
+			} );
         }
 
         if (is_plugin_active('woocommerce/woocommerce.php') ) {
@@ -82,19 +100,10 @@ class Sa_Backinstock
     public function modifyMessage($message, $type, $post_id)
     {
         if ('subscribe_data' === $type) {
-            global $wpdb;
-			
-			$post_id = absint($post_id); 
-			$post_data = $wpdb->get_row(
-				$wpdb->prepare(
-					"SELECT ID, post_title, post_author FROM {$wpdb->prefix}posts WHERE post_status = %s AND ID = %d",
-					'smsalert_subscribed',
-					$post_id
-				),
-				ARRAY_A
-			);
-			if ($post_data) {
-				$post_user_id = $post_data['post_author'];
+			$post_id = absint($post_id);
+            $post_data = get_post( $post_id );
+			if ( $post_data && 'smsalert_subscribed' === $post_data->post_status ) { 
+				$post_user_id = $post_data->post_author;
 				$product_id   = get_post_meta($post_id, 'smsalert_instock_pid', true);
 				$message = $this->parseBody($post_user_id, $product_id, $message);
 			}
@@ -113,24 +122,7 @@ class Sa_Backinstock
      */
     public function showSubscriberInVariationProduct( $loop, $variation_data, $variation )
     {
-        global $allowedposttags;
-
-        $allowedposttags['input'] = array(
-        'type'     => array(),
-        'name'     => array(),
-        'value'    => array(),
-        'class'    => array(),
-        'id'       => array(),
-        'disabled' => array(),
-        );
-
-        echo wp_kses(
-            '<p class="form-field form-row form-row-full">
-		<label for="smsalert_backinstock_subscribers">' . __('Backorders', 'sms-alert') . '</label>
-		<input type="text" name="smsalert_backinstock_subscribers" value="' . All_Subscriber_List::getNosSubscribersByProductId($variation->ID) . '" class="input-text short smsalert_backinstock_subscribers" disabled style="border:none;box-shadow:none"/>
-	</p>',
-            $allowedposttags
-        );
+		$this->showSubscriberCount($variation->ID);
     }
 
     /**
@@ -140,28 +132,32 @@ class Sa_Backinstock
      */
     public function showSubscriberInSingleProduct()
     {
-        global $post, $allowedposttags,$product_object;
-        //$product_data = wc_get_product( $post->ID );
+        global $post,$product_object;
         if ('variable' !== $product_object->get_type() ) {
-
-            $allowedposttags['input'] = array(
-            'type'     => array(),
-            'name'     => array(),
-            'value'    => array(),
-            'class'    => array(),
-            'id'       => array(),
-            'disabled' => array(),
-            );
+            $this->showSubscriberCount($post->ID);
+        }
+    }
+	
+	public function showSubscriberCount($product_id)
+    {
+		global $allowedposttags;
+		$allowedposttags['input'] = array(
+				'type'     => array(),
+				'name'     => array(),
+				'value'    => array(),
+				'class'    => array(),
+				'id'       => array(),
+				'disabled' => array(),
+				);
 
             echo wp_kses(
                 '<p class="form-field">
             <label for="smsalert_backinstock_subscribers">' . esc_html__('Backorders', 'sms-alert') . '</label>
-			<input type="text" name="smsalert_backinstock_subscribers" value="' . All_Subscriber_List::getNosSubscribersByProductId($post->ID) . '" class="input-text short smsalert_backinstock_subscribers" disabled style="border:none;box-shadow:none"/>
+			<input type="text" name="smsalert_backinstock_subscribers" value="' . All_Subscriber_List::getNosSubscribersByProductId($product_id) . '" class="input-text short smsalert_backinstock_subscribers" disabled style="border:none;box-shadow:none"/>
         </p>',
                 $allowedposttags
             );
-        }
-    }
+	}
 
     /**
      * Smsalert populate subscriber.
@@ -199,7 +195,7 @@ class Sa_Backinstock
             'sa_single_product',
             'sa_otp_settings',
             array(
-            'show_countrycode' => smsalert_get_option('checkout_show_country_code', 'smsalert_general', 'off'),
+            'show_countrycode' => smsalert_get_option('checkout_show_country_code', 'smsalert_general', 'off')
             ),
             'sa_default_countrycode',
             smsalert_get_option('default_country_code', 'smsalert_general')
@@ -207,10 +203,11 @@ class Sa_Backinstock
 
         wp_localize_script(
             'sa_single_product',
-            'sa_notices',
+            'sa_bi_notices',
             array(
             'waiting_txt' => __('Please wait...', 'sms-alert'),
             'enter_here'  => __('Enter Number Here', 'sms-alert'),
+			'rest_url'           => rest_url('smsalert/v1/smsalertbackinstock')
             )
         );
         wp_enqueue_script('sa_single_product');
@@ -371,40 +368,23 @@ class Sa_Backinstock
      */
     public function processSmsForInStockSubscribers( $product_id, $product_status )
     {
-        global $wpdb;
-		$table_name = $wpdb->prefix . 'postmeta';
-        $datas = $wpdb->get_results(
-			$wpdb->prepare(
-				"SELECT * FROM `" . esc_sql($table_name) . "` WHERE meta_key = %s AND meta_value = %s",
-				'smsalert_instock_pid',
-				$product_id
-			),
-			ARRAY_A
-		);
+		$notify_enabled = smsalert_get_option( 'customer_bis_notify', 'smsalert_bis_general', 'on' );
+		if ( 'instock' !== $product_status || 'on' !== $notify_enabled ) {
+			return;
+		}
+        $datas = SMSAlert_DB::getSubscribers( array( 'product_id' => $product_id ) );
+		if ( empty( $datas ) ) {
+			return;
+		}
         $obj          = array();
         $posts        = array();
-		$table_name     = $wpdb->prefix . 'posts';
+		
+		$backinstock_message       = smsalert_get_option('customer_bis_notify', 'smsalert_bis_message', '');
         foreach ( $datas as $dkey => $data ) {
-
-            $post_id   = $data['post_id'];
-            $post_data = $wpdb->get_results(
-				$wpdb->prepare(
-					"SELECT ID, post_title, post_author 
-					 FROM `" . esc_sql($table_name) . "` 
-					 WHERE post_status = %s AND ID = %d",
-					'smsalert_subscribed',
-					$post_id
-				),
-				ARRAY_A
-			);
-            $smsalert_bis_cust_notify = smsalert_get_option('customer_bis_notify', 'smsalert_bis_general', 'on');
-            if (! empty($post_data) && 'instock' === $product_status && 'on' === $smsalert_bis_cust_notify ) {
-				$post_user_id             = $post_data[0]['post_author'];
-                $posts[ $dkey ]['post_id'] = $post_data[0]['ID'];
-                $backinstock_message       = smsalert_get_option('customer_bis_notify', 'smsalert_bis_message', '');
-                $obj[ $dkey ]['number']    = $post_data[0]['post_title'];
-                $obj[ $dkey ]['sms_body']  = $this->parseBody($post_user_id, $product_id, $backinstock_message);
-            }
+			$post_user_id             = $data->post_author;
+			$obj[ $dkey ]['number']    = $data->post_title;
+			$obj[ $dkey ]['sms_body']  = $this->parseBody($post_user_id, $product_id, $backinstock_message);
+			$posts[] = $data->ID;
         }
 
         $response     = SmsAlertcURLOTP::sendSmsXml($obj);
@@ -417,8 +397,8 @@ class Sa_Backinstock
             $status = 'sa_general_error';
         }
 
-        foreach ( $posts as $post ) {
-            $msg_status = $this->msgSentStatus($post['post_id'], $status, $desc);
+        foreach ( $posts as $post_id ) {
+            $msg_status = $this->msgSentStatus($post_id, $status, $desc);
         }
     }
 
@@ -429,8 +409,9 @@ class Sa_Backinstock
      *
      * @return void
      */
-    public function handleSubcribeRequest( $data )
+    public function handleSubcribeRequest( WP_REST_Request $request )
     {
+		$data = $request->get_params();
         if (! empty($data) ) {
             if (isset($data['action']) && 'smsalertbackinstock' === $data['action'] ) {
 				// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Method returns JSON encoded using wp_json_encode().
@@ -519,13 +500,13 @@ class Sa_Backinstock
             'product_id'   => $product_id,
             'variation_id' => $variation_id,
             );
-            return get_smsalert_template('template/backinstock-template.php', $params, true);
+            return smsalert_get_template('template/backinstock-template.php', $params, true);
         } elseif ($variation && ! $variation->is_in_stock() || ( ( $variation && ( ( $variation->managing_stock() && $variation->backorders_allowed() && $variation->is_on_backorder(1) ) || $variation->is_on_backorder(1) ) && $visibility_backorder ) ) ) {
             $params = array(
             'product_id'   => $product_id,
             'variation_id' => $variation_id,
             );
-            return get_smsalert_template('template/backinstock-template.php', $params, true);
+            return smsalert_get_template('template/backinstock-template.php', $params, true);
         } else {
             return '';
         }
@@ -694,65 +675,21 @@ class Sa_Backinstock
      *
      * @return array
      */
-    public function isAlreadySubscribed( $product_id, $variation_id, $subscriber_phone, $get_user_id )
-    {
+    public function isAlreadySubscribed( $product_id, $variation_id, $subscriber_phone, $get_user_id ) {
+		$wcc_ph     = SmsAlertcURLOTP::checkPhoneNos( $subscriber_phone );
+		$wocc_ph    = SmsAlertcURLOTP::checkPhoneNos( $subscriber_phone, false );
+		$wth_pls_ph = '+' . $wcc_ph;
 
-        global $wpdb;
+		$product_id = ( (int) $variation_id > 0 ) ? $variation_id : $product_id;
 
-        $wcc_ph     = SmsAlertcURLOTP::checkPhoneNos($subscriber_phone);
-        $wocc_ph    = SmsAlertcURLOTP::checkPhoneNos($subscriber_phone, false);
-        $wth_pls_ph = '+' . $wcc_ph;
-
-        $table_prefix = $wpdb->prefix;
-        $product_id   = ( $variation_id > '0' || $variation_id > 0 ) ? $variation_id : $product_id;
-		$table_name     = $wpdb->prefix . 'postmeta';
-        $datas = $wpdb->get_results(
-					$wpdb->prepare(
-						"SELECT * 
-						FROM `" . esc_sql($table_name) . "` pm1 
-						INNER JOIN `" . esc_sql($table_name) . "` pm2 
-							ON pm1.post_id = pm2.post_id 
-						WHERE pm1.meta_key = %s 
-							AND pm1.meta_value = %s 
-							AND pm2.meta_key = %s 
-							AND pm2.meta_value IN (%s, %s, %s)
-						",
-						'smsalert_instock_pid',
-						$product_id,
-						'smsalert_subscriber_phone',
-						$wcc_ph,
-						$wocc_ph,
-						$wth_pls_ph
-					),
-					ARRAY_A
-				);
-        $post_ids  = array_map(
-            function ( $item ) {
-                return $item['post_id'];
-            },
-            $datas
-        );
-        $post_data = array();
-
-        if (! empty($post_ids) ) {
-            $placeholders = implode( ',', array_fill( 0, count( $post_ids ), '%d' ) );
-			$post_data = array();
-			if (!empty($post_ids)) {
-				$table_name     = $wpdb->prefix . 'posts';
-				$post_data = $wpdb->get_results(
-					$wpdb->prepare(
-						"SELECT ID, post_title, post_status
-						FROM `" . esc_sql($table_name) . "`
-						WHERE post_status = %s
-						AND ID IN ($placeholders)",
-						array_merge(array('smsalert_subscribed'), array_map('absint', $post_ids))
-					),
-					ARRAY_A
-				);
-			}
-        }
-        return $post_data;
-    }
+		$subscribers = SMSAlert_DB::getSubscribers( array(
+			'product_id' => $product_id,
+			'phones'     => array( $wcc_ph, $wocc_ph, $wth_pls_ph ),
+			'per_page'   => 1,
+			'return'     => 'ids',
+		) );
+		return $subscribers;
+	}
 
     /**
      * Msg sent status function.
@@ -816,52 +753,54 @@ class All_Subscriber_List extends WP_List_Table
      *
      * @return array
      */
-    public static function getAllSubscriber( $per_page = 5, $page_number = 1 )
-    {
+    public static function getAllSubscriber( $per_page = 5, $page_number = 1 ) {
 
-        global $wpdb;
-
-        $sql = $wpdb->prepare(
-			"SELECT P.ID, P.post_author, P.post_title, P.post_status, P.post_content, PM.meta_value
-			 FROM {$wpdb->prefix}posts P
-			 INNER JOIN {$wpdb->prefix}postmeta PM ON P.ID = PM.post_id
-			 WHERE P.post_type = %s AND PM.meta_key = %s",
-			'sainstocknotifier',
-			'smsalert_instock_pid'
+		$allowed_orderby = array(
+			'post_title'  => 'post_title',
+			'post_date'   => 'post_date',
+			'post_author' => 'post_author',
+			'ID'          => 'ID',
+			'meta_value'  => 'meta_value',
 		);
-        
-        $allowed_orderby = array(
-			'post_title',
-			'post_date',
-			'post_status',
-			'meta_value',
-			'post_author',
-			'ID'
-		);		
-        $orderby = 'post_date';
-		if ( isset($_REQUEST['orderby']) 
-			&& in_array($_REQUEST['orderby'], $allowed_orderby, true) ) {
-			$orderby = sanitize_text_field(wp_unslash($_REQUEST['orderby']));
-		}
-		$order = 'DESC';
-		if ( isset($_REQUEST['order']) ) {
-			$request_order = strtoupper(sanitize_text_field(wp_unslash($_REQUEST['order'])));
-			if ( in_array($request_order, array('ASC', 'DESC'), true) ) {
-				$order = $request_order;
+
+		$orderby_key = 'post_date';
+		if ( isset( $_REQUEST['orderby'] ) ) {
+			$requested = sanitize_text_field( wp_unslash( $_REQUEST['orderby'] ) );
+			if ( isset( $allowed_orderby[ $requested ] ) ) {
+				$orderby_key = $requested;
 			}
 		}
-		$sql .= " ORDER BY P." . $orderby . " " . $order;
-		$per_page = absint($per_page);
-        $page_number = absint($page_number);
-		$offset = ($page_number - 1) * $per_page;
-        $result = $wpdb->get_results($wpdb->prepare(
-		    // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- Query is prepared below with validated ORDER BY and pagination.
-			$sql . " LIMIT %d OFFSET %d",
-			$per_page,
-			$offset
-		), 'ARRAY_A');
-        return $result;
-    }
+
+		$order = 'DESC';
+		if ( isset( $_REQUEST['order'] ) ) {
+			$requested_order = strtoupper( sanitize_text_field( wp_unslash( $_REQUEST['order'] ) ) );
+			if ( in_array( $requested_order, array( 'ASC', 'DESC' ), true ) ) {
+				$order = $requested_order;
+			}
+		}
+		
+		$posts = SMSAlert_DB::getSubscribers( array(
+			'status'   => 'all',
+			'per_page' => $per_page,
+			'page'     => $page_number,
+			'orderby'  => $orderby_key,
+			'order'    => $order,
+		) );
+
+		$result = array();
+		foreach ( $posts as $post ) {
+			$result[] = array(
+				'ID'           => $post->ID,
+				'post_author'  => $post->post_author,
+				'post_title'   => $post->post_title,
+				'post_status'  => $post->post_status,
+				'post_content' => $post->post_content,
+				'meta_value'   => get_post_meta( $post->ID, 'smsalert_instock_pid', true ),
+			);
+		}
+
+		return $result;
+	}
 
     /**
      * Get nos subscribers by productId.
@@ -872,21 +811,7 @@ class All_Subscriber_List extends WP_List_Table
      */
     public static function getNosSubscribersByProductId( $product_id = null )
     {
-        global $wpdb;
-		$result = $wpdb->get_results($wpdb->prepare(
-			"SELECT COUNT(*) as cnt 
-			 FROM {$wpdb->prefix}posts P 
-			 INNER JOIN {$wpdb->prefix}postmeta PM ON P.ID = PM.post_id 
-			 WHERE P.post_type = %s 
-			   AND PM.meta_key = %s 
-			   AND P.post_status = %s 
-			   AND PM.meta_value = %s",
-			'sainstocknotifier',
-			'smsalert_instock_pid',
-			'smsalert_subscribed',
-			$product_id
-		), ARRAY_A);
-        return ( ! empty($result) ) ? $result[0]['cnt'] : 0;
+        return SMSAlert_DB::getSubscribers( array( 'product_id' => $product_id, 'return' => 'count' ) );
     }
 
     /**
@@ -898,50 +823,12 @@ class All_Subscriber_List extends WP_List_Table
      */
     public static function getNosSubscribersForProductlist( $product_id = null )
     {
-        global $wpdb;
-		global $product;
-
-		$sql = "SELECT COUNT(*) AS cnt
-				FROM {$wpdb->prefix}posts P
-				INNER JOIN {$wpdb->prefix}postmeta PM ON P.ID = PM.post_id
-				WHERE P.post_type = %s
-				AND PM.meta_key = %s
-				AND P.post_status = %s";
-
-		$product_type = $product->get_type();
-
-		if ('variable' === $product_type) {
-			$product_ids = array_map('absint', $product->get_children());
-
-			if (!empty($product_ids)) {
-				$placeholders = implode(',', array_fill(0, count($product_ids), '%d'));
-				$sql .= " AND PM.meta_value IN ({$placeholders})";
-
-				$prepare_values = array_merge(
-					array('sainstocknotifier', 'smsalert_instock_pid', 'smsalert_subscribed'),
-					$product_ids
-				);
-			} else {
-				return 0;
-			}
-		} else {
-			$sql .= " AND PM.meta_value = %s";
-
-			$prepare_values = array(
-				'sainstocknotifier',
-				'smsalert_instock_pid',
-				'smsalert_subscribed',
-				(string) $product_id
-			);
+		$product = wc_get_product( $product_id );
+		if ( ! $product ) {
+			return 0;
 		}
-
-		$result = $wpdb->get_results(
-		    // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- Query is prepared below with validated ORDER BY and pagination.
-			$wpdb->prepare($sql, $prepare_values),
-			ARRAY_A
-		);
-
-		return (!empty($result)) ? (int) $result[0]['cnt'] : 0;
+		$ids = $product->is_type( 'variable' ) ? $product->get_children() : array( $product_id );
+		return SMSAlert_DB::getSubscribers( array( 'product_id' => $ids, 'return' => 'count' ) );
     }
 
     /**
@@ -1092,58 +979,53 @@ class All_Subscriber_List extends WP_List_Table
      */
 	public function processBulkAction()
 	{
-		global $wpdb;
+		$verify = ! empty( $_REQUEST['_wpnonce'] )
+        ? wp_verify_nonce( sanitize_text_field( wp_unslash( $_REQUEST['_wpnonce'] ) ), 'bulk-' . $this->_args['plural'] )
+        : false;
 
-		$verify = !empty($_REQUEST['_wpnonce'])
-			? wp_verify_nonce(sanitize_text_field(wp_unslash($_REQUEST['_wpnonce'])), 'bulk-' . $this->_args['plural'])
-			: false;
+		if ( ! $verify || ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
 
-		if ($verify) {
-			if ('delete' === $this->current_action()) {
-				$ids = isset($_REQUEST['ID'])
-					? smsalert_sanitize_array(wp_unslash($_REQUEST['ID']))
-					: array();
+		$ids = isset( $_REQUEST['ID'] ) ? smsalert_sanitize_array( wp_unslash( $_REQUEST['ID'] ) ) : array();
+		$ids = is_array( $ids ) ? $ids : array( $ids );
+		$ids = array_values( array_unique( array_filter( array_map( 'absint', $ids ) ) ) );
 
-				$ids = is_array($ids) ? $ids : array($ids);
-				$ids = array_map('absint', $ids);
-				$ids = array_filter($ids);
-				$ids = array_unique($ids);
-				if (!empty($ids)) {
-					$placeholders = implode(',', array_fill(0, count($ids), '%d'));
-					$table_name     = $wpdb->prefix . 'posts';
-					$table_name1     = $wpdb->prefix . 'postmeta';
-					$wpdb->query($wpdb->prepare(
-						"DELETE P, PM
-						FROM `" . esc_sql($table_name) . "` P
-						INNER JOIN `" . esc_sql($table_name1) . "` PM ON P.ID = PM.post_id
-						WHERE P.ID IN ($placeholders)
-						AND P.post_type = %s",
-						array_merge(array_values($ids), array('sainstocknotifier'))
-					));
+		if ( empty( $ids ) ) {
+			return;
+		}
+
+		if ( 'delete' === $this->current_action() ) {
+			foreach ( $ids as $id ) {
+				// Only delete our own post type; true = skip trash and remove meta too.
+				if ( 'sainstocknotifier' === get_post_type( $id ) ) {
+					wp_delete_post( $id, true );
 				}
 			}
+			$count = count($ids);
+			add_settings_error(
+				'smsalert_subscriber_notices',
+				'subscriber_deleted',
+				sprintf(
+					/* translators: %d - number of deleted items */
+					_n('%d item deleted.', '%d items deleted.', $count, 'sms-alert'),
+					$count
+				),
+				'success'
+			);
+		}
 
-			if ('sa_sub_sendsms' === $this->current_action()) {
-				$id = isset($_REQUEST['ID'])
-					? smsalert_sanitize_array(wp_unslash($_REQUEST['ID']))
-					: array();
-
-				$id = is_array($id) ? $id : array($id);
-				$id = array_values(array_filter(array_map('absint', $id)));
-
-				if (!empty($id)) {
-					wp_safe_redirect(
-						add_query_arg(
-							array(
-								'post_ids' => implode(',', $id),
-								'type'     => 'subscribe_data',
-							),
-							admin_url('admin.php?page=sa-smscampaign')
-						)
-					);
-					exit;
-				}
-			}
+		if ( 'sa_sub_sendsms' === $this->current_action() ) {
+			wp_safe_redirect(
+				add_query_arg(
+					array(
+						'post_ids' => implode( ',', $ids ),
+						'type'     => 'subscribe_data',
+					),
+					admin_url( 'admin.php?page=sa-smscampaign' )
+				)
+			);
+			exit;
 		}
 	}
 
@@ -1154,14 +1036,7 @@ class All_Subscriber_List extends WP_List_Table
      */
     public static function recordCount()
     {
-        global $wpdb;
-		$table_name     = $wpdb->prefix . 'posts';
-		return $wpdb->get_var(
-			$wpdb->prepare(
-				"SELECT COUNT(*) FROM `" . esc_sql($table_name) . "` WHERE post_type = %s",
-				'sainstocknotifier'
-			)
-		);
+       return SMSAlert_DB::getSubscribers( array( 'status' => 'all', 'return' => 'count' ) );
     }
 
     /**
@@ -1173,26 +1048,25 @@ class All_Subscriber_List extends WP_List_Table
     {
 
         $per_page     = 10;
-        $current_page = ( isset($_REQUEST['paged']) ? sanitize_text_field(wp_unslash($_REQUEST['paged'])) : 1 );
-        $columns      = $this->get_columns();
-        $this->items  = self::getAllSubscriber($per_page, $current_page);
+		$current_page = $this->get_pagenum();
 
-        $this->processBulkAction();
+		$this->processBulkAction();
 
-        $hidden      = array();
-        $sortable    = $this->get_sortable_columns();
-        $total_items = self::recordCount();
+		$columns      = $this->get_columns();
+		$this->items  = self::getAllSubscriber( $per_page, $current_page );
 
-        $this->set_pagination_args(
-            array(
-            'total_items' => $total_items,
-            'per_page'    => $per_page,
-            'total_pages' => ceil($total_items / $per_page),
-            )
-        );
+		$hidden      = array();
+		$sortable    = $this->get_sortable_columns();
+		$total_items = self::recordCount();
 
-        $this->_column_headers = array( $columns, $hidden, $sortable );
-        return $this->items;
+		$this->set_pagination_args( array(
+			'total_items' => $total_items,
+			'per_page'    => $per_page,
+			'total_pages' => ceil( $total_items / $per_page ),
+		) );
+
+		$this->_column_headers = array( $columns, $hidden, $sortable );
+		return $this->items;
     }
 }
 
@@ -1201,12 +1075,12 @@ class All_Subscriber_List extends WP_List_Table
  *
  * @return void
  */
-function allSubscriberAdminMenu()
+function smsalert_allSubscriberAdminMenu()
 {
-    add_submenu_page('options.php', 'All Subscriber', 'All Subscriber', 'manage_options', 'all-subscriber', 'subscriberPageHandler');
+    add_submenu_page('options.php', 'All Subscriber', 'All Subscriber', 'manage_options', 'all-subscriber', 'smsalert_subscriberPageHandler');
 }
 
-add_action('admin_menu', 'allSubscriberAdminMenu');
+add_action('admin_menu', 'smsalert_allSubscriberAdminMenu');
 
 /**
  * List page handler.
@@ -1218,26 +1092,18 @@ add_action('admin_menu', 'allSubscriberAdminMenu');
  *
  * @return void
  */
-function subscriberPageHandler()
+function smsalert_subscriberPageHandler()
 {
-    global $wpdb;
-
     $table_data = new All_Subscriber_List();
     $data       = $table_data->prepareItems();
-    $message    = '';
-    $cnt        = empty($_REQUEST['ID']) ? 0 : count($_REQUEST['ID']);
-
-    if ('delete' === $table_data->current_action() ) {
-        /* translators: %d: Number of items deleted */
-        $message = '<div class="updated below-h2" id="message"><p>' . sprintf(__('Items deleted: %d','sms-alert'), $cnt) . '</p></div>';
-    }
+    global $plugin_page;
     ?>
 <div class="wrap">
     <div class="icon32 icon32-posts-post" id="icon-edit"><br></div>
     <h2>All Subscriber</h2>
-    <?php echo wp_kses_post($message); ?>
+    <?php settings_errors('smsalert_subscriber_notices'); ?>
     <form id="persons-table" method="GET">
-        <input type="hidden" name="page" value="<?php echo esc_attr(empty($_REQUEST['page']) ? '' : sanitize_text_field(wp_unslash($_REQUEST['page']))); ?>"/>
+        <input type="hidden" name="page" value="<?php echo esc_attr($plugin_page); ?>"/>
     <?php $table_data->display(); ?>
     </form>
 </div>

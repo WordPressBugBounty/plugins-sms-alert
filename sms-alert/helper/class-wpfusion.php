@@ -70,7 +70,10 @@ class SaFusion
   */
 class WPFSMSALert
 {
-        
+    public $slug;
+    public $name;
+    public $crm;
+    public $supports = array();    
     /**
      * Construct function
      *

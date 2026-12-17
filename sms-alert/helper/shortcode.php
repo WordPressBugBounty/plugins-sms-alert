@@ -58,7 +58,7 @@ class SAVerify
     public static function add_shortcode_popup_html()
     {
 		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- OTP popup template generates HTML.
-        echo stripslashes(get_smsalert_template('template/otp-popup.php', array(), true));
+        echo stripslashes(smsalert_get_template('template/otp-popup.php', array(), true));
     }
 
     /**
@@ -91,11 +91,8 @@ class SAVerify
         if (! empty($phone_selector) && ! preg_match('/[#.]/', $phone_selector) ) {
             $phone_selector = 'input[name=' . $phone_selector . ']';
         }
-        if (is_plugin_active('google-captcha/google-captcha.php')) {
-            add_action('wp_footer', array( $this, 'add_shortcode_popup_html' ), 1);
-        } else {
-            add_action('wp_footer', array( $this, 'add_shortcode_popup_html' ), 15);
-        } 
+		$priority = is_plugin_active('google-captcha/google-captcha.php') ? 1 : 15;
+		add_action('wp_footer', array( 'SAVerify', 'add_shortcode_popup_html' ), $priority);
       
         return '<script>document.addEventListener("DOMContentLoaded", function() {
 			jQuery(window).on(\'load\', function(){
@@ -170,26 +167,8 @@ class SAVerify
             $this->_send_otp_shortcode_ajax_verify($_POST);
             exit();
             break;
-
-        /* case 'smsalert-validate-otp-form':
-            $this->shortcode_otp_validate($_POST);
-            exit();
-            break; */
         }
     }
-
-    /**
-     * Shortcode otp validate function.
-     *
-     * @param array $data data.
-     *
-     * @return string
-     */
-    /* public function shortcode_otp_validate( $data )
-    {
-
-        do_action('smsalert_validate_otp', 'smsalert_customer_validation_otp_token');
-    } */
 
     /**
      * Send otp shortcode function.

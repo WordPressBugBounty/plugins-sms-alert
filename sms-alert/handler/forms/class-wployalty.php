@@ -41,11 +41,7 @@ class WpLoyalty extends FormInterface
      */
     public function handleForm()
     {
-        add_action('wlr_after_add_earn_point', array($this, 'sendEarnPointSMS'), 10, 4); 
-  
-        /*   add_action('wlr_notify_after_add_earn_reward', array($this, 'sendRewardSMS'), 10, 4); */
-      
-      
+        add_action('wlr_after_add_earn_point', array($this, 'sendEarnPointSMS'), 10, 4);
         add_filter('wlr_after_save_extra_transaction', array($this, 'sendRewardSMS'), 100, 2);
         
     
@@ -327,7 +323,7 @@ class WpLoyalty extends FormInterface
     public function sendRewardSMS($insert_id, $data)
     { 
         $this->sendSmsOnReward($insert_id, $data);
-        
+        return $insert_id;
     }
     
      /**

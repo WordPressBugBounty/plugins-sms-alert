@@ -76,10 +76,9 @@ class WCSignupWithOTp
      */
     public function routeData()
     {
-        if (! array_key_exists('action', $_REQUEST) ) {
+       /* if (! array_key_exists('action', $_REQUEST) ) {
             return;
         }
-        /*
         switch ( trim( sanitize_text_field( wp_unslash( $_REQUEST['action'] ) ) ) ) {
         case 'signwthmob':
         //$this->processRegistration();
@@ -408,8 +407,7 @@ class WCSignupWithOTp
     {
         $tname = '';
         $phone = '';
-        $_POST = $data;
-        if (isset($_POST['smsalert_name']) ) {
+        if (isset($data['smsalert_name']) ) {
 
             // $smsalert_reg_details = self::smsalert_get_reg_fields();
             // $mobileaccp           = $smsalert_reg_details['smsalert_reg_mobilenumber'];
@@ -423,7 +421,7 @@ class WCSignupWithOTp
             $name = '';
             } */
 
-            $mail = isset($_POST['email']) ? sanitize_email(wp_unslash($_POST['email'])) : '';
+            $mail = isset($data['email']) ? $data['email'] : '';
 
             /*
             $generate_pwd = get_option('woocommerce_registration_generate_password');
@@ -439,8 +437,8 @@ class WCSignupWithOTp
             $error = '';
             $page  = 2;
 
-            $m  = isset($_REQUEST['billing_phone']) ? sanitize_email(wp_unslash($_REQUEST['billing_phone'])) : '';
-            $m2 = isset($_REQUEST['email']) ? sanitize_text_field(wp_unslash($_REQUEST['email'])) : '';
+            $m  = isset($data['billing_phone']) ? $data['billing_phone'] : '';
+            $m2 = isset($data['email']) ? $data['email'] : '';
 
             /*
             if (2 === $emailaccep ) {
@@ -471,7 +469,7 @@ class WCSignupWithOTp
             $mobileaccp = 1;
             if ($mobileaccp > 0 ) {
 
-                $m = isset($_REQUEST['billing_phone']) ? sanitize_text_field(wp_unslash($_REQUEST['billing_phone'])) : '';
+                $m = isset($data['billing_phone']) ? $data['billing_phone'] : '';
                 if (is_numeric($m) ) {
                     $m     = sanitize_text_field($m);
                     $phone = $m;

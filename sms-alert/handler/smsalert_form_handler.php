@@ -18,6 +18,7 @@ if (! defined('ABSPATH') ) {
     require_once 'forms/woocommerce/wc-registration.php';
     require_once 'forms/class-wplogin.php';
     require_once 'forms/class-wpcafe.php';
+    require_once 'forms/class-wpjobs.php';
     require_once 'forms/class-wpforms.php';
     require_once 'forms/class-metform.php';
     require_once 'forms/class-everestform.php';
@@ -41,7 +42,6 @@ if (! defined('ABSPATH') ) {
 	require_once 'forms/class-registrationmagic.php';
     require_once 'forms/class-ultimatemember.php';
     require_once 'forms/class-userregistration.php';
-    require_once 'forms/class-easyregistration.php';
     require_once 'forms/class-vendorregistration.php';
     require_once 'forms/class-profileregistration.php';
     require_once 'forms/class-wcfmarketplace.php';
@@ -67,7 +67,7 @@ if (! defined('ABSPATH') ) {
 	require_once 'forms/class-wptravelengine.php';
 	require_once 'forms/class-wsform.php';
 	add_action('wp_loaded', 'smsalert_customer_validation_handle_form', 1);	
-    add_action('smsalert_validate_otp', '_handle_validation_form_action', 1, 2);
+    add_action('smsalert_validate_otp', 'smsalert_handle_validation_form_action', 1, 1);
 	add_action('rest_api_init', function () {
 		register_rest_route('smsalert/v1', '/validate-otp', array(
 			'methods'             => 'POST',
@@ -78,10 +78,9 @@ if (! defined('ABSPATH') ) {
 	
 	function smsalert_rest_validate_otp(WP_REST_Request $request)
 	{
-		// Pass REST request parameters to the existing validation handler.
-		$_REQUEST = array_merge($_REQUEST, $request->get_params());
-		$_REQUEST['option'] = 'smsalert-validate-otp-form';
-		_handle_validation_form_action();
+		$data = $request->get_params();
+		$data['option'] = 'smsalert-validate-otp-form';
+		smsalert_handle_validation_form_action($data);
 	}
 
     /**
@@ -107,7 +106,7 @@ function smsalert_site_challenge_otp( $user_login, $user_email, $errors, $phone_
     $_SESSION['user_password']   = $password;
     $_SESSION['phone_number_mo'] = $phone_number;
     $_SESSION['extra_data']      = $extra_data;
-    _handle_otp_action($user_login, $user_email, $phone_number, $otp_type, $from_both);
+    smsalert_handle_otp_action($user_login, $user_email, $phone_number, $otp_type, $from_both);
 }
 
     /**
@@ -118,7 +117,7 @@ function smsalert_site_challenge_otp( $user_login, $user_email, $errors, $phone_
      *
      * @return void
      */
-function _handle_verification_resend_otp_action( $otp_type, $from_both )
+function smsalert_handle_verification_resend_otp_action( $otp_type, $from_both )
 {
     SmsAlertUtility::checkSession();
     $user_email   = isset($_SESSION['user_email'])?sanitize_email($_SESSION['user_email']):'';
@@ -126,7 +125,7 @@ function _handle_verification_resend_otp_action( $otp_type, $from_both )
     $password     = isset($_SESSION['user_password'])?sanitize_text_field($_SESSION['user_password']):'';
     $phone_number = isset($_SESSION['phone_number_mo'])?sanitize_text_field($_SESSION['phone_number_mo']):'';
     $extra_data   = isset($_SESSION['extra_data'])?sanitize_text_field($_SESSION['extra_data']):'';
-    _handle_otp_action($user_login, $user_email, $phone_number, $otp_type, $from_both);
+    smsalert_handle_otp_action($user_login, $user_email, $phone_number, $otp_type, $from_both);
 }
 
     /**
@@ -140,7 +139,7 @@ function _handle_verification_resend_otp_action( $otp_type, $from_both )
      *
      * @return void
      */
-function _handle_otp_action( $user_login, $user_email, $phone_number, $otp_type, $form )
+function smsalert_handle_otp_action( $user_login, $user_email, $phone_number, $otp_type, $form )
 {
     global $smsalert_phoneLogic;
     $smsalert_phoneLogic->_handle_logic($user_login, $user_email, $phone_number, $otp_type, $form);
@@ -151,7 +150,7 @@ function _handle_otp_action( $user_login, $user_email, $phone_number, $otp_type,
      *
      * @return void
      */
-function _handle_validation_goBack_action()
+function smsalert_handle_validation_goBack_action()
 {
     SmsAlertUtility::checkSession();
     $url = isset($_SESSION['current_url']) ? sanitize_text_field($_SESSION['current_url']) : '';
@@ -163,40 +162,36 @@ function _handle_validation_goBack_action()
     /**
      * Handles OTP validation action.
      *
-     * @param string $requestVariable Request variable.
-     * @param string $from_both       Form name.
+     * @param array $data Request variable.
      *
      * @return void
      */
-function _handle_validation_form_action( $requestVariable = 'smsalert_customer_validation_otp_token', $from_both = false )
+function smsalert_handle_validation_form_action( $data)
 {
     SmsAlertUtility::checkSession();
-    $_REQUEST        = smsalert_sanitize_array($_REQUEST);
     $user_login      = isset($_SESSION['user_login']) ? sanitize_text_field($_SESSION['user_login']) : null;
     $user_email      = isset($_SESSION['user_email']) ? sanitize_email(wp_unslash($_SESSION['user_email'])) : null;
-    $phone_number    = ( array_key_exists('billing_phone', $_REQUEST) && ! empty($_REQUEST['billing_phone']) ) ? sanitize_text_field(wp_unslash($_REQUEST['billing_phone'])) : null;
+    $phone_number    = ( array_key_exists('billing_phone', $data) && ! empty($data['billing_phone']) ) ? sanitize_text_field(wp_unslash($data['billing_phone'])) : null;
     $phone_number    = array_key_exists('phone_number_mo', $_SESSION) && ! SmsAlertUtility::isBlank(sanitize_text_field($_SESSION['phone_number_mo'])) ? sanitize_text_field($_SESSION['phone_number_mo']) : $phone_number;
+	$extra_data      = isset($_SESSION['extra_data']) ? smsalert_sanitize_array($_SESSION['extra_data']) : array();
+	if(!empty($data['option']) && is_array($extra_data))
+	{
+		$extra_data['option'] = sanitize_text_field(wp_unslash($data['option']));
+	}
 	if(SmsAlertUtility::isBlank($phone_number))
 	{
-		_handle_error_validated($user_login, $user_email, $phone_number);
+		smsalert_handle_error_validated($user_login, $user_email, $phone_number, $extra_data);
 	}
     $password        = isset($_SESSION['user_password']) ? sanitize_text_field($_SESSION['user_password']) : null;
-    $extra_data      = isset($_SESSION['extra_data']) ? smsalert_sanitize_array($_SESSION['extra_data']) : array();
-	if(!empty($_REQUEST['option']) && is_array($extra_data))
-	{
-		$extra_data['option'] = $_REQUEST['option'];
-	}
-    $requestVariable = ( array_key_exists('phone', $_REQUEST) && ! array_key_exists('smsalert_customer_validation_otp_token', $_REQUEST) ) ? sanitize_text_field(wp_unslash($_REQUEST['phone'])) : 'smsalert_customer_validation_otp_token';
+    $requestVariable = ( array_key_exists('phone', $data) && ! array_key_exists('smsalert_customer_validation_otp_token', $data) ) ? sanitize_text_field(wp_unslash($data['phone'])) : 'smsalert_customer_validation_otp_token';
 
-    //$requestVariable = array_key_exists( 'order_verify', $_REQUEST ) ? 'order_verify' : $requestVariable;
-
-    $otp_token = ! empty($_REQUEST[ $requestVariable ]) ? sanitize_text_field(wp_unslash($_REQUEST[ $requestVariable ])) : null;
+    $otp_token = ! empty($data[ $requestVariable ]) ? sanitize_text_field(wp_unslash($data[ $requestVariable ])) : null;
     $content = json_decode(SmsAlertcURLOTP::validateOtpToken($phone_number, $otp_token), true);
     
     if (( 'success' === $content['status'] ) && isset($content['description']['desc']) && strcasecmp($content['description']['desc'], 'Code Matched successfully.') === 0 ) {
-        _handle_success_validated($user_login, $user_email, $password, $phone_number, $extra_data);
+        smsalert_handle_success_validated($user_login, $user_email, $password, $phone_number, $extra_data);
     } else {
-        _handle_error_validated($user_login, $user_email, $phone_number, $extra_data);
+        smsalert_handle_error_validated($user_login, $user_email, $phone_number, $extra_data);
     }
 }
 
@@ -211,7 +206,7 @@ function _handle_validation_form_action( $requestVariable = 'smsalert_customer_v
      *
      * @return void
      */
-function _handle_success_validated( $user_login, $user_email, $password, $phone_number, $extra_data )
+function smsalert_handle_success_validated( $user_login, $user_email, $password, $phone_number, $extra_data )
 {
     $redirect_to = array_key_exists('redirect_to', $_POST) ? sanitize_text_field(wp_unslash($_POST['redirect_to'])) : '';
     do_action('otp_verification_successful', $redirect_to, $user_login, $user_email, $password, $phone_number, $extra_data);
@@ -226,7 +221,7 @@ function _handle_success_validated( $user_login, $user_email, $password, $phone_
      *
      * @return void
      */
-function _handle_error_validated( $user_login, $user_email, $phone_number, $extra_data )
+function smsalert_handle_error_validated( $user_login, $user_email, $phone_number, $extra_data )
 {
     do_action('otp_verification_failed', $user_login, $user_email, $phone_number, $extra_data);
 }
@@ -240,7 +235,7 @@ function _handle_error_validated( $user_login, $user_email, $phone_number, $extr
      *
      * @return void
      */
-function _handle_mo_ajax_phone_validate( $getdata )
+function smsalert_handle_mo_ajax_phone_validate( $getdata )
 {
 	$verify = check_ajax_referer('smsalert_wp_login_nonce', 'smsalert_login_nonce', false);
 	if (!$verify) {
@@ -265,11 +260,11 @@ function _handle_mo_ajax_phone_validate( $getdata )
      *
      * @return void
      */
-function _handle_mo_ajax_form_validate_action()
+function smsalert_handle_mo_ajax_form_validate_action($data)
 {
     SmsAlertUtility::checkSession();
     if (isset($_SESSION[ FormSessionVars::WC_SOCIAL_LOGIN ]) ) {
-        _handle_validation_form_action();
+        smsalert_handle_validation_form_action($data);
         if ('validated' === $_SESSION[ FormSessionVars::WC_SOCIAL_LOGIN ] ) {
             wp_send_json(SmsAlertUtility::_create_json_response('successfully validated', 'success'));
         } else {
@@ -285,7 +280,7 @@ function _handle_mo_ajax_form_validate_action()
      *
      * @return void
      */
-function _handle_mo_create_user_wc_action( $postdata )
+function smsalert_handle_mo_create_user_wc_action( $postdata )
 {
     SmsAlertUtility::checkSession();
     if (isset($_SESSION[ FormSessionVars::WC_SOCIAL_LOGIN ]) && ( 'validated' === $_SESSION[ FormSessionVars::WC_SOCIAL_LOGIN ] ) ) {
@@ -307,32 +302,32 @@ function smsalert_customer_validation_handle_form()
 
         switch ( $options ) {
         case 'validation_goBack':
-            _handle_validation_goBack_action();
+            smsalert_handle_validation_goBack_action();
             break;
         case 'smsalert-ajax-otp-generate':
-            _handle_mo_ajax_phone_validate($_GET);
+            smsalert_handle_mo_ajax_phone_validate($_GET);
             break;
         case 'smsalert-ajax-otp-validate':
-            _handle_mo_ajax_form_validate_action($_GET);
+            smsalert_handle_mo_ajax_form_validate_action($_GET);
             break;
         case 'smsalert_ajax_form_validate':
-            _handle_mo_create_user_wc_action($_POST);
+            smsalert_handle_mo_create_user_wc_action($_POST);
             break;
         case 'smsalert-validate-otp-form':
             $from_both = ( true === $from_both ) ? true : false;
-            _handle_validation_form_action();
+            smsalert_handle_validation_form_action($_REQUEST);
             break;
         case 'verification_resend_otp_phone':
             $from_both = ( true === $from_both ) ? true : false;
-            _handle_verification_resend_otp_action('phone', $options);
+            smsalert_handle_verification_resend_otp_action('phone', $options);
             break;
         case 'verification_resend_otp_email':
             $from_both = ( true === $from_both ) ? true : false;
-            _handle_verification_resend_otp_action('email', $options);
+            smsalert_handle_verification_resend_otp_action('email', $options);
             break;
         case 'verification_resend_otp_both':
             $from_both = ( true === $from_both ) ? true : false;
-            _handle_verification_resend_otp_action('both', $options);
+            smsalert_handle_verification_resend_otp_action('both', $options);
             break;
         }
     }

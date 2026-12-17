@@ -67,7 +67,7 @@ class Share_Cart
      */
     function shareCartLoadFront()
     {
-        wp_enqueue_script('share_cart_admin_script', SA_MOV_URL . 'js/share_cart_front_script.js', false, SmsAlertConstants::SA_VERSION);
+        wp_enqueue_script('share_cart_admin_script', SA_MOV_URL . 'js/share_cart_front_script.js', false, SmsAlertConstants::SA_VERSION, false);
         wp_localize_script(
             'share_cart_admin_script',
             'ajax_url',
@@ -325,9 +325,6 @@ class Share_Cart
             
             $public = new SA_Cart_Public(SMSALERT_PLUGIN_NAME_SLUG, SmsAlertConstants::SA_VERSION);
 
-            global $wpdb;
-            $table_name = $wpdb->prefix . SA_CART_TABLE_NAME; // do not forget about tables prefix
-
             // Retrieving cart array consisting of currency, cart total, time, msg status, session id and products and their quantities.
             $cart_data       = $public->read_cart();
             $cart_total      = $cart_data['cart_total'];
@@ -353,24 +350,18 @@ class Share_Cart
 
                 $msg_sent = 0;
                 // Updating row in the Database where users Session id = same as prevously saved in Session.
-                $updated_rows = $wpdb->prepare(
-                    '%s',
-                    $wpdb->update(
-                        $table_name,
-                        array(
-                        'name'          => $name,
-                        'phone'         => filter_var($sc_umobile, FILTER_SANITIZE_NUMBER_INT),
-                        'cart_contents' => serialize($product_array),
-                        'cart_total'    => sanitize_text_field($cart_total),
-                        'currency'      => sanitize_text_field($cart_currency),
-                        'time'          => sanitize_text_field($current_time),
-                        'msg_sent'      => sanitize_text_field($msg_sent),
-                        ),
-                        array( 'session_id' => $cart_session_id ),
-                        array( '%s', '%s', '%s', '%0.2f', '%s', '%s', '%d' ),
-                        array( '%s' )
-                    )
-                );
+                $updated_rows = SMSAlert_DB::sa_cart_update(
+					array(
+						'name'          => $name,
+						'phone'         => filter_var( $sc_umobile, FILTER_SANITIZE_NUMBER_INT ),
+						'cart_contents' => maybe_serialize( $product_array ),
+						'cart_total'    => round( (float) $cart_total, 2 ),
+						'currency'      => sanitize_text_field( $cart_currency ),
+						'time'          => sanitize_text_field( $current_time ),
+						'msg_sent'      => absint( $msg_sent ),
+					),
+					array( 'session_id' => $cart_session_id )
+				);
 
                 if ($updated_rows ) { // If we have updated at least one row.
                           $updated_rows = str_replace("'", '', $updated_rows); // Removing quotes from the number of updated rows.
@@ -381,42 +372,30 @@ class Share_Cart
                 }
             } else {
                 // Inserting row into Database.
-                $wpdb->query(
-                    $wpdb->prepare(
-                        "INSERT INTO `" . esc_sql($table_name) . "`
-						( name, phone, cart_contents, cart_total, currency, time, session_id, msg_sent )
-						VALUES ( %s, %s, %s, %f, %s, %s, %s, %d )",
-                        array(
-						$name,
-                        filter_var($sc_umobile, FILTER_SANITIZE_NUMBER_INT),
-                        serialize($product_array),
-                        sanitize_text_field($cart_total),
-                        sanitize_text_field($cart_currency),
-                        sanitize_text_field($current_time),
-                        sanitize_text_field($session_id),
-                        sanitize_text_field($msg_sent),
-                        )
-                    )
-                );
+                SMSAlert_DB::sa_cart_insert( array(
+					'name'          => $name,
+					'phone'         => $sc_umobile,
+					'product_array' => $product_array,
+					'cart_total'    => $cart_total,
+					'cart_currency' => $cart_currency,
+					'current_time'  => $current_time,
+					'session_id'    => $session_id,
+					'msg_sent'      => $msg_sent,
+				) );
                 // Storing session_id in WooCommerce session
                 WC()->session->set('cart_session_id', $session_id);
                 $public->increase_captured_abandoned_cart_count(); // Increasing total count of captured abandoned carts
             }
+			
+			// Send Msg to friend.
+			$final_session_id = ( $current_session_exist_in_db && null !== $cart_session_id ) ? $cart_session_id : $session_id;
 
-            // Send Msg to friend
-			$table_name = $wpdb->prefix . SA_CART_TABLE_NAME;
+			$data = SMSAlert_DB::sa_cart_get_by_session($final_session_id);
 
-			// $lastid               = $wpdb->insert_id;
-			$lastid = $wpdb->get_var(
-				"SELECT MAX(id) FROM `" . esc_sql($table_name) . "`"
-			);
-            $data = $wpdb->get_row(
-				$wpdb->prepare(
-					"SELECT * FROM `" . esc_sql($table_name) . "` WHERE id = %d",
-					$lastid
-				),
-				ARRAY_A
-			);
+			if ( empty( $data ) ) {
+				echo 'Something went wrong. Please try again.';
+				die();
+			}
 
 			$data['cart_url']     = $this->create_cart_url($session_id, $data['id']);
 			$data['friend_name']  = !empty($_REQUEST['sc_fname'])?sanitize_text_field(wp_unslash($_REQUEST['sc_fname'])):'';

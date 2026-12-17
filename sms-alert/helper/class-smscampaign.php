@@ -66,28 +66,21 @@ class SmsCampaign
      */
     public function saSmscampaign()
 	{
-		if (isset($_GET['post_ids'], $_GET['type'])) {
+		$ids  = (string) filter_input( INPUT_GET, 'post_ids', FILTER_SANITIZE_FULL_SPECIAL_CHARS );
+		$type = (string) filter_input( INPUT_GET, 'type', FILTER_SANITIZE_FULL_SPECIAL_CHARS );
 
-			$post_ids = array_filter(
-				array_map(
-					'absint',
-					explode(',', sanitize_text_field(wp_unslash($_GET['post_ids'])))
-				)
-			);
+		$params = array(
+			'post_ids' => array(),
+			'type'     => 'order_status_data',
+		);
 
-			$params = array(
-				'post_ids' => $post_ids,
-				'type'     => sanitize_text_field(wp_unslash($_GET['type'])),
-			);
-		} else {
-			$params = array(
-				'post_ids' => array(),
-				'type'     => 'order_status_data',
-			);
+		if ( '' !== $ids && '' !== $type ) {
+			$params['post_ids'] = array_filter( array_map( 'absint', explode( ',', $ids ) ) );
+			$params['type']     = sanitize_key( $type );
 		}
 
 		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Template generates the campaign form HTML.
-		echo get_smsalert_template('template/sms_campaign.php', $params, true);
+		echo smsalert_get_template( 'template/sms_campaign.php', $params, true );
 	}
     
     /**
@@ -172,7 +165,11 @@ class SmsCampaign
      */
     public function processCampaign()
     {
-		if(current_user_can('manage_options') && !empty($_POST['sacampaign_nonce']) && wp_verify_nonce( sanitize_text_field(wp_unslash($_POST['sacampaign_nonce'])), 'sacampaign_wp_nonce' ))
+		if (!current_user_can('manage_options')) {
+			wp_send_json_error('Unauthorized', 403);
+		}
+		$verify = check_ajax_referer('sacampaign_wp_nonce', 'sacampaign_nonce');
+		if($verify)
         {
 			$order_statuses = isset($_POST['order_statuses']) ? sanitize_text_field(wp_unslash($_POST['order_statuses'])) : '';
 			$searchdata = isset($_POST['searchdata']) ? sanitize_text_field(wp_unslash($_POST['searchdata'])) : '';

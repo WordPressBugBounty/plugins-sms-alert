@@ -66,12 +66,12 @@ class SA_Wsform extends FormInterface
         $phone_field = preg_replace('/(\w+)_(\d+)/i', 'field_$2', $phone_field);    
         $phonevalue = explode("_", $phone_field);    
         $fieldid = !empty($phonevalue[1])?$phonevalue[1]:'';                            
-        if ('on' === $form_enable && 'on' === $otp_enable && '' !== $phone_field ) {            
-            if (empty($_POST['wsf_post_id'])) {                 
-                echo do_shortcode('[sa_verify phone_selector="field_'.$fieldid.'" submit_selector= ".wsf-section:last :submit"]');
-            }
-        }        
-        return $form_object;
+        $is_api_request = ( defined( 'REST_REQUEST' ) && REST_REQUEST ) || wp_doing_ajax();
+		if ( ! $is_api_request && 'on' === $form_enable && 'on' === $otp_enable && '' !== $phone_field ) {
+			echo do_shortcode( '[sa_verify phone_selector="field_' . $fieldid . '" submit_selector=".wsf-section:last :submit"]' );
+		}
+
+		return $form_object;      
     }    
     
     /**
@@ -318,13 +318,17 @@ class SA_Wsform extends FormInterface
      */
     public static function getWsForms()
     {
-        $ws_forms = array(); 
-        $obj        = new FL_WS_Form_Loader();
-        $forms      = $obj->get_forms();        
-        unset($forms[0]);
-        foreach ( $forms as $form_id => $form_name) {
-            $ws_forms[ $form_id ] = $form_name;
-        }
+        $ws_forms = array();
+        if(class_exists('WS_Form_Common'))
+		{			
+			$forms      = WS_Form_Common::get_forms_array();
+			foreach ( $forms as $form_id => $form_name) {
+				if(!empty($form_id))
+				{
+				  $ws_forms[ $form_id ] = $form_name;
+				}
+			}
+		}
         return $ws_forms; 
     } 
 }

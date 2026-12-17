@@ -38,8 +38,9 @@ class SaAwesomeSupport extends FormInterface
      * @var stirng
      */
     private $form_session_var = FormSessionVars::AWESOME_SUPPORT;
-    
-   
+	
+	private $submitted_phone = '';
+	
     /**
      * Construct function.
      *
@@ -54,8 +55,13 @@ class SaAwesomeSupport extends FormInterface
         add_action('wpas_after_login_fields', array( $this, 'saSiteLoginOtp' ), 10);
         add_action('wpas_after_registration_fields', array( $this, 'saRegisterOtp' ), 10);
         add_action('wpas_after_close_ticket', array( $this,'closeTicket' ), 10, 3);
+        add_action('wpas_pre_register_account', array( $this,'preRegisterAccount' ), 10, 3);
         add_action('wpas_after_reopen_ticket', array( $this,'reopenTicket' ), 10, 2);
-        add_filter('wp_pre_insert_user_data', array( $this,'siteRegistrationErrors' ), 10, 4);
+		$buyer_signup_otp = smsalert_get_option('buyer_signup_otp', 'smsalert_general');
+        if ('on' === $buyer_signup_otp ) 
+		{
+           add_filter('wpas_register_account_before', array( $this,'siteRegistrationErrors' ), 10, 1);
+		}
     }//end handleForm()
     
     /**
@@ -66,12 +72,12 @@ class SaAwesomeSupport extends FormInterface
     public function saRegisterOtp()
     {
         echo '<script>document.addEventListener("DOMContentLoaded", function() {       
-		jQuery( "#wpas_billling_phone" ).addClass("phone-valid");
+		jQuery( "#wpas_billing_phone" ).addClass("phone-valid");
 		});		
 		</script>';
         $buyer_signup_otp = smsalert_get_option('buyer_signup_otp', 'smsalert_general');
         if ('on' === $buyer_signup_otp ) {
-            echo do_shortcode('[sa_verify phone_selector="wpas_billling_phone" submit_selector="#wpas_form_registration .wpas-btn"]');    
+            echo do_shortcode('[sa_verify phone_selector="wpas_billing_phone" submit_selector="#wpas_form_registration .wpas-btn"]');    
         }
     }
     
@@ -97,18 +103,18 @@ class SaAwesomeSupport extends FormInterface
      */
     public function addPhoneField($moblie)
     {
-        $billling_phone_desc = wpas_get_option('reg_billling_phone_desc', '');
+        $billing_phone_desc = wpas_get_option('reg_billing_phone_desc', '');
         $mobile = new WPAS_Custom_Field(
-            'billling_phone', array(
-            'name' => 'billling_phone',
+            'billing_phone', array(
+            'name' => 'billing_phone',
             'args' => array(
             'required'    => true,
             'field_type'  => 'text',
             'label'       => __('Phone', 'sms-alert'),
             'placeholder' => __('Phone', 'sms-alert'),
             'sanitize'    => 'sanitize_text_field',
-            'desc'          => $billling_phone_desc,
-            'default'      => isset($_SESSION["wpas_registration_form"]["billling_phone"]) ? sanitize_text_field($_SESSION["wpas_registration_form"]["billling_phone"]) : ""
+            'desc'          => $billing_phone_desc,
+            'default'      => isset($_SESSION["wpas_registration_form"]["billing_phone"]) ? sanitize_text_field($_SESSION["wpas_registration_form"]["billing_phone"]) : ""
             )
             ) 
         );
@@ -126,51 +132,46 @@ class SaAwesomeSupport extends FormInterface
      */
     public function saUpdateBillingPhone($billing_phone, $user_id)
     {
-        if (! empty($_POST['wpas_billling_phone'])) {
-            return  sanitize_text_field(wp_unslash($_POST['wpas_billling_phone']));
-        }
-        return $billing_phone;
+        if ( ! empty( $billing_phone ) ) {
+			return SmsAlertcURLOTP::checkPhoneNos( $billing_phone );
+		}
+		if ( '' !== $this->submitted_phone ) {
+			return SmsAlertcURLOTP::checkPhoneNos( $this->submitted_phone );
+		}
+		return $billing_phone;
     }
     
     /**
      * Show site registration errors.
      *
-     * @param array $data     data
-     * @param array $update   update
-     * @param array $user_id  user_id
-     * @param array $userdata userdata
+     * @param array $user     user
      *
      * @return array
      */
-    public function siteRegistrationErrors($data, $update, $user_id, $userdata)
+    public function siteRegistrationErrors($user)
     {
         SmsAlertUtility::checkSession();
-        $phone = ( ! empty($_POST['wpas_billling_phone']) ) ?sanitize_text_field(wp_unslash($_POST['wpas_billling_phone'])) : '';
-        if (! SmsAlertcURLOTP::validateCountryCode($phone)) {        
-            return $data;
+        if (! SmsAlertcURLOTP::validateCountryCode($this->submitted_phone)) {        
+            return $user;
         }
-        if (isset($_SESSION['sa_awe_mobile_verified']) ) {                
-              unset($_SESSION['sa_awe_mobile_verified']);
-              return $data;
-        }
-        if (!$update ) {
-            $password = ( ! empty($userdata['user_pass']) ) ?$userdata['user_pass'] : '';           
-            $userEmail = ( ! empty($userdata['user_email']) ) ?$userdata['user_email'] : '';
-            if (isset($_REQUEST['option']) && sanitize_text_field(wp_unslash($_REQUEST['option']) === 'smsalert_wpas_form_otp')) {
-                SmsAlertUtility::initialize_transaction($this->form_session_var);
-            } else {
-                return $data;
-            }        
-            
-            if (smsalert_get_option('allow_multiple_user', 'smsalert_general') !== 'on' && ! SmsAlertUtility::isBlank($phone) ) {            
-                $getusers = SmsAlertUtility::getUsersByPhone('billling_phone', $phone);  
-                if (count($getusers) > 0 ) {
-                    wp_send_json(SmsAlertUtility::_create_json_response('An account is already registered with this mobile number!', 'error'));                    
-                }      
-            }     
-             return $this->processFormFields($userEmail, $password, $phone);
-        }
-        return $data;
+		
+		if (isset($_SESSION['sa_awe_mobile_verified']) && $_SESSION['sa_awe_mobile_verified'] === $this->submitted_phone) {
+			unset($_SESSION['sa_awe_mobile_verified']);
+            return $user;
+		}
+		
+		$password = ( ! empty($user['pwd']) ) ?$user['pwd'] : '';           
+		$userEmail = ( ! empty($user['email']) ) ?$user['email'] : '';
+		
+		SmsAlertUtility::initialize_transaction($this->form_session_var);
+		        
+		if (smsalert_get_option('allow_multiple_user', 'smsalert_general') !== 'on' && ! SmsAlertUtility::isBlank($this->submitted_phone) ) {            
+			$getusers = SmsAlertUtility::getUsersByPhone('billing_phone', $this->submitted_phone);  
+			if (count($getusers) > 0 ) {
+				wp_send_json(SmsAlertUtility::_create_json_response('An account is already registered with this mobile number!', 'error'));                    
+			}      
+		} 			
+		return $this->processFormFields($userEmail, $password, $this->submitted_phone);
     } 
 
     /**
@@ -402,6 +403,22 @@ class SaAwesomeSupport extends FormInterface
         $this->sendSms($ticket_id, $data, $ticketStatus);
         
     }
+	
+	/**
+     * Close Ticket Submission.
+     *
+     * @param int $ticket_id ticket_id
+     * @param int $update    update
+     * @param int $user_id   user_id
+     *
+     * @return void
+     */
+    public function preRegisterAccount($user, $redirect_to, $data)
+    {  
+	    if (! empty($data['wpas_billing_phone'])) {
+            $this->submitted_phone = SmsAlertcURLOTP::checkPhoneNos($data['wpas_billing_phone']);
+		}
+    }
     
     /**
      * Send  Ticket Sms.
@@ -573,7 +590,7 @@ class SaAwesomeSupport extends FormInterface
         if (! isset($_SESSION[ $this->form_session_var ])) {
             return;
         }        
-         $_SESSION['sa_awe_mobile_verified'] = true;     
+         $_SESSION['sa_awe_mobile_verified'] = $phoneNumber;     
         if (isset($_SESSION[ $this->form_session_var ])) {
             wp_send_json(SmsAlertUtility::_create_json_response(__('OTP Validated Successfully.', 'sms-alert'), 'success'));
         }

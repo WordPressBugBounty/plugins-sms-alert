@@ -60,9 +60,7 @@ class SAwptravelengine extends FormInterface
         add_action('wte_booking_before_submit_button', array($this, 'addShortcode'), 100);     
         $buyer_signup_otp = smsalert_get_option('buyer_signup_otp', 'smsalert_general');
         if ('on' === $buyer_signup_otp ) {
-            if (isset($_REQUEST['register']) ) {
-                        add_filter('wp_travel_engine_registration_errors', array( $this, 'wptSiteRegistrationErrors' ), 10, 3);
-            }
+            add_filter('wp_travel_engine_registration_errors', array( $this, 'wptSiteRegistrationErrors' ), 10, 3);
             add_action('wp_travel_engine_after_registration_form_password', array($this, 'addPhoneField'), 100, 1);            
         }        
     }

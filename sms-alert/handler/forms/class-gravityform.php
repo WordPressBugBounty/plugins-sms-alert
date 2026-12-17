@@ -34,9 +34,9 @@ GFForms::include_feed_addon_framework();
  * @author   SMS Alert <support@cozyvision.com>
  * @license  URI: http://www.gnu.org/licenses/gpl-2.0.html
  * @link     https://www.smsalert.co.in/
- * GF_SMS_Alert class.
+ * SMSAlert_GF class.
  */
-class GF_SMS_Alert extends GFFeedAddOn
+class SMSAlert_GF extends GFFeedAddOn
 {
 
     /**
@@ -515,10 +515,10 @@ class GF_SMS_Alert extends GFFeedAddOn
         
     
 }
-new GF_SMS_Alert();
+new SMSAlert_GF();
 
 add_action(
-    'gform_after_submission', array( 'GF_SMS_Alert',
+    'gform_after_submission', array( 'SMSAlert_GF',
     'do_gForm_processing' ), 10, 2
 ); 
 

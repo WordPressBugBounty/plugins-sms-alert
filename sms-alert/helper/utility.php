@@ -289,11 +289,10 @@ class SmsAlertUtility
      *
      * @param string $key         key.
      * @param string $value       value.
-     * @param array  $extra_datas extra_datas.
      *
      * @return array
      */
-    public static function getUsersByPhone( $key, $value, $extra_datas = array() )
+    public static function getUsersByPhone( $key, $value )
     {
         if (empty($value) ) {
             return false;
@@ -306,9 +305,6 @@ class SmsAlertUtility
             'meta_key'   => 'billing_phone',
             'meta_value' => array( $wcc_ph, $wocc_ph, $wth_pls_ph ),
             );
-            foreach ( $extra_datas as $e_key => $e_val ) {
-                $datas[ $e_key ] = $e_val;
-            }
             $getusers = get_users($datas);
             return $getusers;
         }

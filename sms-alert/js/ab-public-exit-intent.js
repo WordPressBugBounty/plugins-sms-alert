@@ -50,7 +50,6 @@
             function getExitIntentMobile()
             {
                 var cart_mobile = $('#cart-exit-intent-mobile').val();
-                var smsalert_abcart_nonce = $('#smsalert_abcart_nonce').val();
             
                 clearTimeout(timer);
             
@@ -58,7 +57,6 @@
                        var data = {
                             action            :    'save_data',
                             ab_cart_phone    :    cart_mobile,
-                            smsalert_abcart_nonce    :    smsalert_abcart_nonce,
 							is_exit_intent: '1'
                     }
 
@@ -66,14 +64,14 @@
                         function () {
                             if(cart_exit_intent_data.is_user_logged_in) { //If the user is not logged in
                                 $.post(
-                                    cart_exit_intent_data.ajaxurl, data, //Ajaxurl coming from localized script and contains the link to wp-admin/admin-ajax.php file that handles AJAX requests on Wordpress
+                                    cart_exit_intent_data.rest_url, data, //Ajaxurl coming from localized script and contains the link to wp-admin/admin-ajax.php file that handles AJAX requests on Wordpress
                                     function (response) {
                                         //console.log(response);
                                     }
                                 );
                             }else{ //If the user is logged in
                                 $.post(
-                                    cart_exit_intent_data.ajaxurl, data, //Ajaxurl coming from localized script and contains the link to wp-admin/admin-ajax.php file that handles AJAX requests on Wordpress
+                                    cart_exit_intent_data.rest_url, data, //Ajaxurl coming from localized script and contains the link to wp-admin/admin-ajax.php file that handles AJAX requests on Wordpress
                                     function (response) {
                                         //console.log(response);
                                     }

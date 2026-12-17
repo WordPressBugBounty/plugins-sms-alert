@@ -67,8 +67,7 @@ class SA_WPadverts extends FormInterface
         $customerNotify  = smsalert_get_option('customer_notify', 'smsalert_adv_general', 'on'); 
         $source          = 'wpadverts';
         $status          = $post->post_status;
-        $id              = $post->ID;
-        global $wpdb;        
+        $id              = $post->ID;        
         $listing_type    = get_post_meta($id, "payments_listing_type", true);        
         $visible         = get_post_meta($listing_type, "adverts_visible", true);
         if ($visible > 0 ) {
@@ -78,18 +77,7 @@ class SA_WPadverts extends FormInterface
 				->format('Y-m-d H:i:s'); 
         }
         $buyerMob        = get_post_meta($id, 'adverts_phone', true);
-        global $wpdb;
-        $table_name       = $wpdb->prefix .'smsalert_renewal_reminders';
-        $subscription_details = $wpdb->get_results(
-			$wpdb->prepare(
-				"SELECT next_payment_date, notification_sent_date
-				FROM `" . esc_sql($table_name) . "`
-				WHERE subscription_id = %d
-				AND source = %s",
-				$id,
-				$source
-			)
-		);
+        $subscription_details = SMSAlert_DB::getRenewalReminderById($id,$source);
         if ('publish' === $status && 'on' === $customerNotify && $expiry) {
             $scheduler_data = get_option('smsalert_adv_renewal_scheduler');
             if (isset($scheduler_data['cron']) && ! empty($scheduler_data['cron']) ) {
@@ -102,33 +90,15 @@ class SA_WPadverts extends FormInterface
 						->format('Y-m-d');
                     if ($sdata['frequency'] > 0 && $sdata['message'] != '' ) {
                         if ($subscription_details ) {
-                            $wpdb->update(
-                                $table_name,
-                                array(
-                                'next_payment_date' => $next_payment_date,
-                                'source'     => $source,
-                                'subscription_text' => $sdata['message'],
-                                'notification_sent_date' => $notify_days_before,
-                                ),
-                                array( 'subscription_id' => $id )
-                            );
-                        } else {  
-                            $wpdb->insert(
-                                $table_name,
-                                array(
-                                'subscription_id'        => $id,
-                                'subscription_text'      => $sdata['message'],
-                                'next_payment_date'      => $next_payment_date,
-                                'source'                 => $source,
-                                'notification_sent_date' => $notify_days_before,
-                                )
-                            );                            
+							SMSAlert_DB::updateRenewalReminder($id, $source, array('next_payment_date' => $next_payment_date,'source'     => $source,'subscription_text' => $sdata['message'],'notification_sent_date' => $notify_days_before));
+                        } else {
+                            SMSAlert_DB::addRenewalReminder($id, $source, $sdata['message'], $next_payment_date,$notify_days_before);      
                         }
                     }
                 }
             }
         } else {
-            $wpdb->delete($table_name, array( 'subscription_id' => $id ));
+            SMSAlert_DB::deleteRenewalReminder($id,$source);
         }
     }
 
@@ -139,23 +109,12 @@ class SA_WPadverts extends FormInterface
      */
     function sendReminderSms()
     {    
-        global $wpdb;
         $customerNotify       = smsalert_get_option('customer_notify', 'smsalert_adv_general', 'on');
-        $source               = 'wpadverts';
-        $table_name           = $wpdb->prefix . 'smsalert_renewal_reminders'; 
+        $source               = 'wpadverts'; 
         $schedulerData        = get_option('smsalert_adv_reminder_scheduler');
         $today                = new DateTime();
         $today                = $today->format('Y-m-d');
-        $subscription_details = $wpdb->get_results(
-			$wpdb->prepare(
-				"SELECT *
-				FROM `" . esc_sql($table_name) . "`
-				WHERE notification_sent_date = %s
-				AND source = %s",
-				$today,
-				$source
-			)
-		);
+        $subscription_details = SMSAlert_DB::getRenewalReminder($today,$source);
         if ('on' === $customerNotify && $subscription_details) {
             foreach ( $subscription_details as $subscription ) {
                 $id                        = $subscription->subscription_id;
@@ -543,16 +502,8 @@ class SA_WPadverts extends FormInterface
             $pricing_id        = get_post_meta($post->ID, "_adverts_pricing_id", true);
             $expires           = get_post_meta($object_id, "_expiration_date", true);
             $expiration_date   =  gmdate("Y-m-d H:i:s", $expires);
-            global $wpdb;
-            $tableName       = $wpdb->prefix . 'smsalert_renewal_reminders';
             $source          = 'wpadverts';
-            $wpdb->update(
-                $tableName,
-                array(
-                        'next_payment_date' => $expiration_date
-                     ),
-                array('subscription_id' =>$object_id, 'source' => $source)
-            );
+			SMSAlert_DB::updateRenewalReminder($object_id, $source, array('next_payment_date' => $expiration_date));
             $this->sendSmsOn($post);
         }
     } 

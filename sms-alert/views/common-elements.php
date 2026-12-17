@@ -128,7 +128,7 @@ function smsalert_site_otp_validation_form( $user_login, $user_email, $phone_num
     'otp_resend_timer'       => $otp_resend_timer,
     'max_otp_resend_allowed' => $max_otp_resend_allowed,
     );
-    get_smsalert_template('template/register-otp-template.php', $params);
+    smsalert_get_template('template/register-otp-template.php', $params);
     exit();
 }
 
@@ -155,34 +155,7 @@ function smsalert_external_phone_validation_form( $go_back_url, $user_email, $me
     'img'             => $img,
     'ajax_lib_jquery' => SA_MOV_URL . 'js/jquery.min.js',
     );
-    get_smsalert_template('template/otp-popup-hasnophoneno.php', $params);
+    smsalert_get_template('template/otp-popup-hasnophoneno.php', $params);
     SmsAlertUtility::enqueue_script_for_intellinput();
-    exit();
-}
-
-/**
- * Add smsalert phone button in ultimate form.
- *
- * @param array $username     Default fields of the form.
- * @param array $phone_number Default fields of the form.
- * @param array $message      Default fields of the form.
- * @param array $otp_type     Default fields of the form.
- * @param array $from_both    Default fields of the form.
- * @param array $action       Default fields of the form 
- *
- * @return stirng
- */
-function smsalertAskForResetPassword( $username, $phone_number, $message, $otp_type, $from_both, $action = 'smsalert-change-password-form' )
-{
-    $params = array(
-    'message'      => $message,
-    'username'     => $username,
-    'phone_number' => SmsAlertcURLOTP::checkPhoneNos($phone_number),
-    'otp_type'     => $otp_type,
-    'from_both'    => $from_both,
-    'user_email'   => '',
-    'action'       => $action,
-    );
-    get_smsalert_template('template/reset-password-template.php', $params);
     exit();
 }

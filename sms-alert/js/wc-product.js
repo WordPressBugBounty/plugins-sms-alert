@@ -2,7 +2,7 @@ $sa  =jQuery;
 $sa(document).on(
     "click", "#sa_bis_submit", function () {
         var self          = this;
-        var waiting_txt  = (typeof sa_notices !=  'undefined' && sa_notices['waiting_txt']) ? sa_notices['waiting_txt'] : "Please wait...";
+        var waiting_txt  = (typeof sa_bi_notices !=  'undefined' && sa_bi_notices['waiting_txt']) ? sa_bi_notices['waiting_txt'] : "Please wait...";
         $sa(self).val(waiting_txt).attr("disabled", "disabled");
     
         var phone_number = $sa("[name=sa_bis_phone_phone]:hidden").val()?$sa("[name=sa_bis_phone_phone]:hidden").val():$sa("[name=sa_bis_phone_phone]").val();
@@ -34,10 +34,10 @@ $sa(document).on(
         };
         $sa.ajax(
             {
+				url: sa_bi_notices['rest_url'],
                 type: "post",
                 data: data,
-                success: function (msg) {
-                    var r= $sa.parseJSON(msg);
+                success: function (r) {
                     $sa("fieldset").hide();
                     if(r.status == "success") {
                         $sa(".sastock_output").html(r.description).fadeIn().css({"color":"#fff", 'background-color':'green'});

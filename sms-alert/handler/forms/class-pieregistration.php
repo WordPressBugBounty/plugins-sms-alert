@@ -123,7 +123,7 @@ class PieRegistrationForm extends FormInterface
             $data .= '<style>.sa-hide{display:none !important}.pie_register_reg_form .iti{float: left;width: 70%;}</style>';
             $inline_script .= '});';
             if (! wp_script_is('sainlinescript-handle-footer', 'enqueued') ) {
-                wp_register_script('sainlinescript-handle-footer', '', [], '', true);
+                wp_register_script('sainlinescript-handle-footer', '', [], SmsAlertConstants::SA_VERSION, true);
                 wp_enqueue_script('sainlinescript-handle-footer');
             }        
             wp_add_inline_script("sainlinescript-handle-footer", $inline_script);

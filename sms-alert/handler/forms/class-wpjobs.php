@@ -51,7 +51,7 @@ class Wpjobs extends FormInterface
         add_filter('submit_job_form_fields', array( $this, 'frontendAddPhoneField' ));
         add_action('job_manager_job_submitted', array( $this, 'sendNewJobNotification' ));
         add_action('job_manager_user_edit_job_listing', array( $this, 'sendUpdatedJobNotification' ));
-        add_action('wpjm_notify_new_user', array( $this, 'saUpdateBillingPhone' ), 10, 3);
+        add_action( 'job_manager_update_job_data', array( $this, 'savePhoneFromJobForm' ), 10, 2 );
     }
 
     /**
@@ -113,12 +113,16 @@ class Wpjobs extends FormInterface
      *
      * @return void
      */
-    public function saUpdateBillingPhone( $user_id, $password, $new_user )
+    public function savePhoneFromJobForm( $job_id, $values )
     {
-        if (isset($_POST['job_phone']) ) {
-            $phone = sanitize_text_field(wp_unslash($_POST['job_phone']));
-            update_user_meta($user_id, 'billing_phone', $phone);
-        }
+        if ( empty( $values['job']['job_phone'] ) ) {
+           return;
+		}
+		$phone     = SmsAlertcURLOTP::checkPhoneNos(sanitize_text_field( $values['job']['job_phone'] ));
+		$author_id = (int) get_post_field( 'post_author', $job_id );
+		if ( $author_id && ! get_user_meta( $author_id, 'billing_phone', true ) ) {
+			update_user_meta( $author_id, 'billing_phone',  $phone );
+		}
     }
 
     /**

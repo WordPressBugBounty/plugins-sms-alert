@@ -77,40 +77,16 @@ class FatServiceBooking extends FormInterface
         $bookingStart    = $bookingDate . ' ' . $bookingTime;         
         $buyerMob      = $booking->c_phone;
         $customerNotify = smsalert_get_option('customer_notify', 'smsalert_fsb_general', 'on');
-        global $wpdb;
-        $tableName           = $wpdb->prefix . 'smsalert_booking_reminder';
         $source = 'fat_services_booking';
-        $booking_details = $wpdb->get_results($wpdb->prepare(
-				"SELECT *
-				FROM `" . esc_sql($tableName) . "`
-				WHERE booking_id = %d
-				AND source = %s",
-				$bookingId,
-				$source
-			));
+        $booking_details = SMSAlert_DB::getBookingReminderById($bookingId,$source);
         if ($bookingStatus === 'approved' && $customerNotify === 'on') {
             if ($booking_details) {
-                $wpdb->update(
-                    $tableName,
-                    array(
-                        'start_date' => $bookingStart,
-                        'phone' => $buyerMob
-                    ),
-                    array('booking_id' => $bookingId)
-                );
+				SMSAlert_DB::updateBookingReminder($bookingId,$source,['start_date' => $bookingStart,'phone'=> $buyerMob]);
             } else {
-                $wpdb->insert(
-                    $tableName,
-                    array(
-                        'booking_id'   => $bookingId,
-                        'phone' => $buyerMob,
-                        'source' => $source,
-                        'start_date' => $bookingStart
-                    )
-                );
+				SMSAlert_DB::addBookingReminder($bookingId,$source,$bookingStart,$buyerMob);
             }
         } else {
-            $wpdb->delete($tableName, array('booking_id' => $bookingId));
+			SMSAlert_DB::deleteBookingReminder($bookingId,$source);
         }
     }
 
@@ -124,9 +100,7 @@ class FatServiceBooking extends FormInterface
         if (smsalert_get_option('customer_notify', 'smsalert_fsb_general') !== 'on') {
             return;
         }
-        global $wpdb;
-        $cronFrequency = BOOKING_REMINDER_CRON_INTERVAL; // pick data from previous CART_CRON_INTERVAL min
-        $tableName     = $wpdb->prefix . 'smsalert_booking_reminder';
+        $cronFrequency = BOOKING_REMINDER_CRON_INTERVAL;
         
         $source        = 'fat_services_booking';
         $schedulerData = get_option('smsalert_fsb_reminder_scheduler');
@@ -140,19 +114,7 @@ class FatServiceBooking extends FormInterface
 			$todate = (new DateTimeImmutable($fromdate, wp_timezone()))
 				->modify('+' . $cronFrequency . ' minutes')
 				->format('Y-m-d H:i:s');
-            $rowsToPhone = $wpdb->get_results(
-				$wpdb->prepare(
-					"SELECT *
-					FROM `" . esc_sql($tableName) . "`
-					WHERE start_date > %s
-					AND start_date <= %s
-					AND source = %s",
-					$fromdate,
-					$todate,
-					$source
-				),
-				ARRAY_A
-			);        
+            $rowsToPhone = SMSAlert_DB::getBookingReminder($fromdate,$todate,$source);        
             if ($rowsToPhone) { // If we have new rows in the database
                 $customerMessage = $sdata['message'];                
                 $frequencyTime   = $sdata['frequency'];                
@@ -170,13 +132,7 @@ class FatServiceBooking extends FormInterface
                         foreach ($rowsToPhone as $data) {
                             $lastMsgCount = $data['msg_sent'];
                             $totalMsgSent = $lastMsgCount + 1;
-                            $wpdb->update(
-                                $tableName,
-                                array(
-                                    'msg_sent' => $totalMsgSent
-                                ),
-                                array('booking_id' => $data['booking_id'], 'source' => $source)
-                            );
+							SMSAlert_DB::updateBookingReminder($data['booking_id'],$source,['msg_sent' => $totalMsgSent]);
                         }
                     }
                 } //end if
@@ -469,13 +425,13 @@ class FatServiceBooking extends FormInterface
 			->format('H:i');
         $bookingTotalpay      = $booking->b_total_pay;
         $bookingDescription   = $booking->b_description;
-        $bookingSatus         = $this->b_status[$booking->b_process_status];
+        $bookingSatus         = self::b_status[$booking->b_process_status];
         $bookingCoupon        = $booking->b_coupon_code;
         $bookingDiscount      = $booking->b_discount;
         $cst_Id               = $booking->c_id;
         $cst_firstName        = $booking->c_first_name;
         $cst_lastName         = $booking->c_last_name;
-        $cst_gender           = $data->c_gender;
+        $cst_gender           = $booking->c_gender;
         $cst_phone            = $booking->c_phone;
         $cst_email            = $booking->c_email;
         $cst_dob              = $booking->c_dob;

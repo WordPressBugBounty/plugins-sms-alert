@@ -84,15 +84,9 @@ class ContactForm7 extends FormInterface
     {
         $this->phone_field_key = 'billing_phone';
         $this->phone_form_id   = 'input[name=' . $this->phone_field_key . ']';
-
-        add_filter('wpcf7_validate_text*', array( $this, 'validateFormPost' ), 1, 2);
-        add_filter('wpcf7_validate_tel*', array( $this, 'validateFormPost' ), 1, 2);
-        add_filter('wpcf7_validate_billing_phone*', array( $this, 'validateFormPost' ), 10, 2);
-        add_filter('wpcf7_validate_smsalert_otp_input*', array( $this, 'validateFormPost' ), 1, 2);
-        //add_shortcode('smsalert_verify_phone', array( $this, 'cf7PhoneShortcode' ));
-        //$this->routeData();
+		
         add_filter('wpcf7_editor_panels', array( $this, 'newMenuSmsAlert' ), 98);
-        add_action('wpcf7_after_save', array( &$this, 'saveForm' ));
+        add_action( 'wpcf7_save_contact_form', array( $this, 'saveForm' ), 10, 3 );
         add_action('wpcf7_before_send_mail', array( $this, 'sendsmsC7' ));
 		
 		if ( ! version_compare( WPCF7_VERSION, '6.0', '>' ) ) {
@@ -102,7 +96,6 @@ class ContactForm7 extends FormInterface
 		  add_action('wpcf7_admin_init', array( $this, 'addSmsalertPhoneTagV2' ), 20, 0);
 		}
         add_action('wpcf7_init', array( $this, 'smsalertWpcf7AddShortcodePhonefieldFrontend' ));
-        add_filter('wpcf7_messages', array( $this, 'wpcf7BillingPhoneMessages' ), 10, 1);
         add_action('wpcf7_admin_notices', array( $this,'smsalertWpcf7ShowWarnings'), 10, 3);
         add_filter('wpcf7_validate', array( $this,'smsalertValidation'), 10, 2);
     }
@@ -204,8 +197,12 @@ class ContactForm7 extends FormInterface
         if (! in_array($page, array( 'wpcf7', 'wpcf7-new' )) ) {
             return;
         }
-        if (!empty($_REQUEST['post'])) {
-            $options         = get_option('smsalert_sms_c7_' .sanitize_text_field(wp_unslash($_REQUEST['post'])));
+		$post = '';
+		if (is_object($object) && method_exists($object, 'id')) {
+			$post = $object->id();
+		}
+        if (!empty($post)) {
+            $options         = get_option('smsalert_sms_c7_' .$post);
             if (((!empty($options['visitor_notification']) && 'on' === $options['visitor_notification']) || (!empty($options['auto_sync']) && 'on' === $options['auto_sync'])) && (empty($options['visitorNumber']) || (!empty($options['visitorNumber']) && strpos('[billing_phone', $options['visitorNumber']) !== false))) {
                 echo sprintf(
                     '<div id="message" class="notice notice-warning"><p>%s</p></div>',
@@ -289,13 +286,12 @@ class ContactForm7 extends FormInterface
             $atts['placeholder'] = $value;
             $value               = '';
         }
-        $value = $tag->get_default_option($value);
-        $value = wpcf7_get_hangover($tag->name, $value);
-        $scval = do_shortcode('[' . $value . ']');
-
-        if ('[' . $value . ']' !== $scval ) {
-            $value = esc_attr($scval);
-        }
+		
+		$value = $tag->get_default_option($value);
+		if ($value !== '') {
+			$value = do_shortcode('[' . $value . ']');
+		}
+		$value = wpcf7_get_hangover($tag->name, $value);
 
         $atts['value'] = $value;
         $atts['type']  = 'tel';
@@ -310,13 +306,19 @@ class ContactForm7 extends FormInterface
         );
 
         if ($tag->has_option('otp_enabled_popup') ) {
-            $html .= do_shortcode("[sa_verify phone_selector='.wpcf7-billing_phone' submit_selector='#" . $unit_tag . " .wpcf7-submit' placeholder='" . $placeholder . "']");
-        } elseif ($tag->has_option('otp_enabled') ) {
-           /*  $html .= '<div style="margin-bottom:3%">
-			<input class="smsalert_cf7_otp_btn" type="button" class="button alt" style="width:100%" title="Please Enter a phone number to enable this." value="Click here to verify your Phone"><div id="salert_message" style="background-color: #f7f6f7;padding: 1em 2em 1em 3.5em;display:none;"></div>
-			</div>';
-
-            $html .= $this->cf7PhoneShortcode(); */
+            $callback = $GLOBALS['shortcode_tags']['sa_verify'] ?? null;
+			if (is_callable($callback)) {
+				$html .= call_user_func(
+					$callback,
+					array(
+						'phone_selector'  => '.wpcf7-billing_phone',
+						'submit_selector' => '#' . $unit_tag . ' .wpcf7-submit',
+						'placeholder'     => $placeholder,
+					),
+					null,
+					'sa_verify'
+				);
+			}
         }
         return $html;
     }
@@ -495,144 +497,6 @@ class ContactForm7 extends FormInterface
     }
 
     /**
-     * Handle post data via ajax submit
-     *
-     * @return void
-     */
-    /* public function routeData()
-    {
-        if (! array_key_exists('option', $_GET) ) {
-            return;
-        }
-
-        switch ( trim(sanitize_text_field(wp_unslash($_GET['option']))) ) {
-        case 'smsalert-cf7-contact':
-            $this->handleCf7ContactForm($_POST);
-            break;
-        }
-    } */
-
-    /**
-     * Start otp process for contact form 7.
-     *
-     * @param array $getdata getdata.
-     *
-     * @return void
-     */
-    public function handleCf7ContactForm( $getdata )
-    {
-        SmsAlertUtility::checkSession();
-        SmsAlertUtility::initialize_transaction($this->form_session_var);
-
-        if (array_key_exists('user_phone', $getdata) && ! SmsAlertUtility::isBlank($getdata['user_phone']) ) {
-            $_SESSION[ $this->form_phone_ver ] = trim($getdata['user_phone']);
-			// translators: 1: Customer phone.
-            $message                           = str_replace('##phone##', $getdata['user_phone'], sprintf(__('A OTP (One Time Passcode) has been sent to %s. Please enter the OTP in the field below to verify your phone.', 'sms-alert'), '##phone##'));
-            smsalert_site_challenge_otp('test', null, null, trim($getdata['user_phone']), 'phone', null, null, true);
-        } else {
-            wp_send_json(SmsAlertUtility::_create_json_response(__('Enter a number in the following format : 9xxxxxxxxx', 'sms-alert'), SmsAlertConstants::ERROR_JSON_TYPE));
-        }
-    }
-
-    /**
-     * Validate form post for smsalert phone field at frontend.
-     *
-     * @param object $result result .
-     * @param object $tag    tag .
-     *
-     * @return object
-     */
-    public function validateFormPost( $result, $tag )
-    {
-        SmsAlertUtility::checkSession();
-        $tag  = new WPCF7_FormTag($tag);
-        $name = $tag->name;
-        // $value = ( ! empty( $_POST[ $name ] ) ) ? trim( sanitize_text_field( wp_unslash( strtr( (string) $_POST[ $name ] ), "\n", ' ' ) ) ) : '';
-        $value = ( ! empty($_POST[ $name ]) ) ? trim(sanitize_text_field(wp_unslash($_POST[ $name ]))) : '';
-
-        if (in_array($tag->basetype, array( 'billing_phone', 'smsalert_otp_input' ), true) ) {
-            if ($tag->is_required() && empty($value) ) {
-                $result->invalidate($tag, wpcf7_get_message('invalid_required'));
-            } elseif (! empty($value) && ! wpcf7_is_tel($value) ) {
-                $result->invalidate($tag, wpcf7_get_message('invalid_tel'));
-            }
-
-            $maxlength = $tag->get_maxlength_option();
-            $minlength = $tag->get_minlength_option();
-
-            if ($maxlength && $minlength
-                && $maxlength < $minlength 
-            ) {
-                $maxlength = null;
-                $minlength = null;
-            }
-
-            $code_units = wpcf7_count_code_units(stripslashes($value));
-
-            if (false !== $code_units ) {
-                if ($maxlength && $maxlength < $code_units ) {
-                    $result->invalidate($tag, wpcf7_get_message('invalid_too_long'));
-                } elseif ($minlength && $code_units < $minlength ) {
-                    $result->invalidate($tag, wpcf7_get_message('invalid_too_short'));
-                }
-            }
-            if (! SmsAlertUtility::validatePhoneNumber($value) ) {
-                $result->invalidate($tag, wpcf7_get_message('invalid_no'));
-            }
-        }
-
-        if (in_array($tag->basetype, array( 'number', 'text', 'tel', 'billing_phone', 'smsalert_otp_input' ), true) && $name === $this->phone_field_key ) {
-            $_SESSION[ $this->form_final_phone_ver ] = $value;
-        }
-
-        if (in_array($tag->basetype, array( 'number', 'text', 'billing_phone', 'smsalert_otp_input' ), true) && 'smsalert_customer_validation_otp_token' === $name && ! empty($value) ) {
-            $_SESSION[ $this->form_session_tag_name ] = $name;
-            // check if the otp verification field is empty.
-            if ($this->checkIfVerificationCodeNotEntered($name) ) {
-                $result->invalidate($tag, wpcf7_get_message('invalid_required'));
-            }
-
-            // check if the session variable is not true i.e. OTP Verification flow was not started.
-            if ($this->checkIfVerificationNotStarted() ) {
-                $result->invalidate($tag, __('Validate OTP', 'sms-alert'));
-            }
-
-            // validate otp if no error.
-            if (empty($result->invalid_fields) ) {
-                if (! $this->processOTPEntered() ) {
-                    $result->invalidate($tag, SmsAlertUtility::_get_invalid_otp_method());
-                } else {
-                    $this->unsetOTPSessionVariables();
-                }
-            }
-        }
-        return $result;
-    }
-
-
-    /**
-     * Set validation error for billing phone for frontend form.
-     *
-     * @param array $messages error messages.
-     *
-     * @return object
-     */
-    public function wpcf7BillingPhoneMessages( $messages )
-    {
-        global $smsalert_phoneLogic;
-        return array_merge(
-            $messages,
-            array(
-            'invalid_no' => array(
-            'description' => __('Invalid number', 'sms-alert'),
-            'default'     => __('Invalid number', 'sms-alert'),
-            ),
-            )
-        );
-    }
-
-
-    /**
      * Handle after failed verification
      *
      * @param object $user_login   users object.
@@ -684,49 +548,6 @@ class ContactForm7 extends FormInterface
         } else {
             $_SESSION[ $this->form_session_var ] = 'validated';
         }
-    }
-
-    /**
-     * Validate otp request.
-     *
-     * @return void
-     */
-    public function validateOTPRequest()
-    {
-        do_action('smsalert_validate_otp', !empty($_SESSION[ $this->form_session_tag_name ])?sanitize_text_field($_SESSION[ $this->form_session_tag_name ]):'', null);
-    }
-
-    /**
-     * Check if otp entered.
-     *
-     * @return bool
-     */
-    public function processOTPEntered()
-    {
-        $this->validateOTPRequest();
-        return strcasecmp(!empty($_SESSION[ $this->form_session_var ])?sanitize_text_field($_SESSION[ $this->form_session_var ]):'', 'validated') !== 0 ? false : true;
-    }
-
-    /**
-     * Check if verificaton not started.
-     *
-     * @return bool
-     */
-    public function checkIfVerificationNotStarted()
-    {
-        return ! array_key_exists($this->form_session_var, $_SESSION);
-    }
-
-    /**
-     * Check if otp not entered.
-     *
-     * @param string $name name.
-     *
-     * @return bool
-     */
-    public function checkIfVerificationCodeNotEntered( $name )
-    {
-        return ! isset($_REQUEST[ $name ]);
     }
 
     /**
@@ -839,11 +660,14 @@ class ContactForm7 extends FormInterface
      *
      * @return void
      */
-    public function saveForm( $form)  
+    public function saveForm( $form, $args, $context )  
     {
-        $wpcf7smsalert_settings = ( ! empty($_POST['wpcf7smsalert-settings']) ) ? smsalert_sanitize_array(wp_unslash($_POST['wpcf7smsalert-settings'])) : '';
-        update_option('smsalert_sms_c7_' . ( method_exists($form, 'id') ? $form->id() : $form->id ), $wpcf7smsalert_settings);
-    
+        if ( 'save' !== $context ) {
+			return;
+		}
+		$form_id = method_exists( $form, 'id' ) ? $form->id() : $form->id;
+		$wpcf7smsalert_settings = ! empty( $args['wpcf7smsalert-settings'] ) ? smsalert_sanitize_array( $args['wpcf7smsalert-settings'] ) : '';
+		update_option( 'smsalert_sms_c7_' . $form_id, $wpcf7smsalert_settings );
     }
 
     /**

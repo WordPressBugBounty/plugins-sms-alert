@@ -100,10 +100,12 @@ class SARegistrationMagicForm extends FormInterface
      */
     public static function smsalertUserRegister( $form_id,$user_id,$submission_data )
     {
-        global $wpdb;
-        $rows = $wpdb->get_results($wpdb->prepare("SELECT * FROM `{$wpdb->prefix}rm_fields` where `form_id` = %s", array( $form_id)));
+		if ( !class_exists( 'RM_DBManager' ) ) {
+			return;
+		}
+		$rows =  RM_DBManager::get_fields_by_form_id($form_id);
         foreach ($rows as $row) {
-            $field_options = maybe_unserialize($row->field_options);            
+            $field_options = maybe_unserialize($row->field_options); 		
             if ($field_options->field_css_class == 'billing_phone') {
                 $field_id = $row->field_id;
                 $billing_phone = $submission_data[$field_id]->value;

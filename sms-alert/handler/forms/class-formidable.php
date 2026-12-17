@@ -117,22 +117,19 @@ class Formidable extends FormInterface
      * @return void.
      */
     public function validateValue($errors, $values, $args)
-    {   
-	    if (isset( $values[ 'frm_submit_entry_' . $values['form_id'] ] ) && ! wp_verify_nonce( $values[ 'frm_submit_entry_' . $values['form_id'] ], 'frm_submit_entry_nonce' ) ) { 
-		     return $errors;
-		}
+    {  
         if (! empty($errors)) {
             return $errors;
         }
         $form_id = $values['form_id'];           
-        if (isset($_REQUEST['option']) && 'smsalert_frm_show_form_otp' === sanitize_text_field(wp_unslash($_REQUEST['option']))) {
+        if (isset($values['sa_option']) && 'smsalert_frm_show_form_otp' === sanitize_text_field(wp_unslash($values['sa_option']))) {
             SmsAlertUtility::initialize_transaction($this->form_session_var);
         } else {
             return;
         }        
         $datas = self::get_form_settings($form_id);
         $visitor_phone         = isset($datas['visitor_phone'])?$datas['visitor_phone']:'';
-        $phone = !empty($_POST['item_meta'][$visitor_phone])?sanitize_text_field(wp_unslash($_POST['item_meta'][$visitor_phone])):'';          
+        $phone = !empty($values['item_meta'][$visitor_phone])?sanitize_text_field(wp_unslash($values['item_meta'][$visitor_phone])):'';          
         if (isset($phone) && SmsAlertUtility::isBlank($phone)) {            
             wp_send_json(SmsAlertUtility::_create_json_response(__('Please enter phone number.', 'sms-alert'), SmsAlertConstants::ERROR_JSON_TYPE));
             exit();
@@ -170,7 +167,6 @@ class Formidable extends FormInterface
     function addCustomHtmlToSubmitButton( $button, $args )
     {
         $form_id = $args['form']->id;
-        global $wpdb;
         $datas = self::get_form_settings($form_id);
         if (!empty($datas)) {
             $smsalert_enable_message     = isset($datas['smsalert_enable_message'])?$datas['smsalert_enable_message']:'';
@@ -178,9 +174,10 @@ class Formidable extends FormInterface
             $visitor_phone                 = isset($datas['visitor_phone'])?$datas['visitor_phone']:'';
 
             if (( '1' === $smsalert_enable_message || '1' === $enable_otp ) && $visitor_phone!='') {
-                $field_table_name = $wpdb->prefix . 'frm_fields';
-                $results = $wpdb->get_results($wpdb->prepare("SELECT * FROM `" . esc_sql($field_table_name) . "` where `id`= %d and `form_id`= %d", $visitor_phone, $form_id));
-
+				$results = array();
+				if ( class_exists( 'FrmDb' ) ) {
+                  $results = FrmDb::get_results( 'frm_fields', array( 'id' => $visitor_phone,'form_id' => $form_id ), '*' );
+				}
                 if (!empty($results) && '1' === $enable_otp ) {
                     $frm_settings = new FrmSettings();
                     $recaptcha_v =  $frm_settings->re_type;
@@ -240,10 +237,11 @@ class Formidable extends FormInterface
      */
     public function get_form_settings( $form_id )
     {
-        global $wpdb;
-        $form_table_name     = $wpdb->prefix . 'frm_forms';
-        $data                 = $wpdb->get_results($wpdb->prepare("SELECT * FROM `" . esc_sql($form_table_name) . "` where `id`= %d", $form_id));
-        $datas                 = maybe_unserialize($data[0]->options);
+		$datas = array();
+		if ( class_exists( 'FrmDb' ) ) {
+          $data     = FrmDb::get_results( 'frm_forms', array( 'id' => $form_id ), '*' );
+		  $datas = maybe_unserialize($data[0]->options);
+		}
         return $datas;
     }
 
@@ -256,9 +254,10 @@ class Formidable extends FormInterface
      */
     public static function getFormFields( $form_id )
     {
-        global $wpdb;
-        $table_name = $wpdb->prefix . 'frm_fields';
-        $results     = $wpdb->get_results($wpdb->prepare("SELECT * FROM `" . esc_sql($table_name) . "` where `form_id`= %d", $form_id));
+		$results = array();
+		if ( class_exists( 'FrmDb' ) ) {
+          $results     = FrmDb::get_results( 'frm_fields', array( 'form_id' => $form_id ), '*' );
+		}
         return $results;
     }
 
@@ -304,9 +303,6 @@ class Formidable extends FormInterface
      */
     public function formidableFormSubmit( $entry_id, $form_id )
     {
-		if (isset($_POST['form_id']) && isset( $_POST[ 'frm_submit_entry_' . $_POST['form_id'] ] ) && ! wp_verify_nonce( sanitize_text_field(wp_unslash($_POST[ 'frm_submit_entry_' . $_POST['form_id'] ])), 'frm_submit_entry_nonce' ) ) { 
-		     return;
-		}
         $datas = self::get_form_settings($form_id);
         
         if (!empty($datas)) {
@@ -316,13 +312,16 @@ class Formidable extends FormInterface
             $admin_number         = isset($datas['admin_number'])?$datas['admin_number']:'';
             $admin_message         = isset($datas['admin_message'])?$datas['admin_message']:'';
             if ('1' === $enable_message && '' != $visitor_message ) {
-                if (isset($_POST['item_meta'][$visitor_phone])) {
-                    $phone = !empty($_POST['item_meta'][$visitor_phone])?sanitize_text_field(wp_unslash($_POST['item_meta'][$visitor_phone])):'';;
-                    do_action('smsalert_send_sms', $phone,  self::parseSmsContent($form_id, $visitor_message,wp_unslash($_POST['item_meta'])));
+				$phone = FrmEntryMeta::get_entry_meta_by_field(
+					$entry_id,
+					$visitor_phone
+				);
+                if (!empty($phone)) {
+                    do_action('smsalert_send_sms', $phone,  self::parseSmsContent($form_id, $visitor_message,$entry_id));
                 }
             }
             if (!empty($admin_number) ) {
-                do_action('smsalert_send_sms', $admin_number, self::parseSmsContent($form_id, $admin_message,wp_unslash($_POST['item_meta'])));
+                do_action('smsalert_send_sms', $admin_number, self::parseSmsContent($form_id, $admin_message,$entry_id));
             }
         }
     }
@@ -421,13 +420,16 @@ class Formidable extends FormInterface
      *
      * @return string
      */
-    public static function parseSmsContent( $form_id, $content = null, $item_meta = array() )
+    public static function parseSmsContent( $form_id, $content = null, $entry_id = null )
     {
         $find=array();$replace=array();
         $fields = self::getFormFields($form_id);
         foreach ($fields as $field) {
             $find[]        = '['.$field->name.'_'.$field->id.']';
-            $val         = !empty($item_meta[$field->id])?sanitize_text_field(wp_unslash($item_meta[$field->id])):'';
+			$val         = FrmEntryMeta::get_entry_meta_by_field(
+				$entry_id,
+				$field->id
+			);
             $replace[]     = is_array($val) ? current($val) : $val;
         }
         $content = str_replace($find, $replace, $content);

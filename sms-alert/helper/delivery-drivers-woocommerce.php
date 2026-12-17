@@ -88,7 +88,7 @@ class Smsalert_Delivery_Drivers_Woocommerce
 					jQuery(".sa-message").html(message);
 					jQuery(".sa_resend_btn, .sa_timer").hide();					jQuery("#sa_verify_otp").click(function(){
 						var code = jQuery("#smsalert_customer_validation_otp_token").val();
-						var order_id = "' . ( ! empty($_GET['orderid']) ? esc_attr(sanitize_text_field(wp_unslash($_GET['orderid']))) : '' ) . '";
+						var order_id = "' . $order_id . '";
 						var sa_nonce = "' . wp_create_nonce('sa-dr-nonce') . '";
 						var invalid_message = "' . esc_attr($invalid_message) . '";
 						if(code != " "){
@@ -113,7 +113,7 @@ class Smsalert_Delivery_Drivers_Woocommerce
 				});
 				});';
             if (! wp_script_is('sainlinescript-handle-footer', 'enqueued') ) {
-                wp_register_script('sainlinescript-handle-footer', '', [], '', true);
+                wp_register_script('sainlinescript-handle-footer', '', [], SmsAlertConstants::SA_VERSION, true);
                 wp_enqueue_script('sainlinescript-handle-footer');
             }        
             wp_add_inline_script("sainlinescript-handle-footer", $inline_script);    
@@ -140,7 +140,7 @@ class Smsalert_Delivery_Drivers_Woocommerce
             $verify_code = ( ! empty($_REQUEST['verify_code']) ) ? sanitize_text_field(wp_unslash($_REQUEST['verify_code'])) : '';
 
             if ($verify_code === $delivery_code ) {
-                if (version_compare(WC_VERSION, '8.2', '<') ) {
+                if (version_compare(WC_VERSION, '7.1', '<') ) {
                     update_post_meta($order_id, '_sa_deliverycode_status', 1);
                 } else {
                     $order = wc_get_order($order_id);
@@ -351,7 +351,7 @@ class Smsalert_Delivery_Drivers_Woocommerce
      */
     public function saveDeliveryCode( $order_id, $delivery_code )
     {
-        if (version_compare(WC_VERSION, '8.2', '<') ) {
+        if (version_compare(WC_VERSION, '7.1', '<') ) {
             update_post_meta($order_id, '_sa_deliverycode', $delivery_code);
                  update_post_meta($order_id, '_sa_deliverycode_status', 0);
         } else {

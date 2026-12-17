@@ -45,24 +45,6 @@ class Wcfmarketplace extends FormInterface
      */
     public function handleForm()
     {
-        add_filter('sa_get_user_phone_no', array( $this, 'saUpdateBillingPhone' ), 10, 2);
-    }
-    
-    /**
-     * Update billing phone after registration.
-     *
-     * @param int $billing_phone billing phone.
-     * @param int $user_id       user id.
-     *
-     * @return void
-     */
-    public function saUpdateBillingPhone( $billing_phone, $user_id )
-    {
-        if (isset($_POST['wcfmvm_static_infos'])) {
-            $user_phone=isset($_POST['wcfmvm_static_infos']['phone'])?sanitize_text_field(wp_unslash($_POST['wcfmvm_static_infos']['phone'])):'';
-            return ( ! empty($billing_phone) ) ? $billing_phone : $user_phone;
-        }
-        return $billing_phone;
     }
 
     /**

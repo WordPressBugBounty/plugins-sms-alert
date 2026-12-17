@@ -52,6 +52,13 @@ class WooCommerceRegistrationForm extends FormInterface
      * @var $popup_enabled If OTP in popup is enabled or not
      */
     private $popup_enabled;
+	
+	/**
+     * Woocommerce submitted phone
+     *
+     * @var $submitted_phone submitted_phone
+     */
+    private $submitted_phone = '';
 
     /**
      * Handles registration form submit.
@@ -65,12 +72,10 @@ class WooCommerceRegistrationForm extends FormInterface
         $buyer_signup_otp = smsalert_get_option('buyer_signup_otp', 'smsalert_general');
         
         if ('on' === $buyer_signup_otp ) {
-            if (isset($_REQUEST['register']) ) {
-                if (is_plugin_active('woocommerce/woocommerce.php') ) {
-                             wc_clear_notices();
-                }
-                add_filter('woocommerce_registration_errors', array( $this, 'woocommerceSiteRegistrationErrors' ), 10, 3);
+            if (is_plugin_active('woocommerce/woocommerce.php') && function_exists( 'WC' ) && WC()->session ){
+               wc_clear_notices();
             }
+            add_filter('woocommerce_registration_errors', array( $this, 'woocommerceSiteRegistrationErrors' ), 10, 3);
 
             if (is_plugin_active('dokan-lite/dokan.php') ) {
                 add_action('dokan_reg_form_field', array( $this, 'smsalertAddDokanPhoneField' ));
@@ -113,6 +118,7 @@ class WooCommerceRegistrationForm extends FormInterface
             
         }
         add_filter('before_sa_campaign_send', array( $this, 'modifyMessage' ), 10, 3);
+		add_filter('sa_get_user_phone_no', array( $this, 'saUpdateBillingPhone' ), 10, 2);
         $this->routeData();
     }
     
@@ -211,7 +217,13 @@ class WooCommerceRegistrationForm extends FormInterface
             if (smsalert_get_option('allow_multiple_user', 'smsalert_general') !== 'on' && ! SmsAlertUtility::isBlank($user_phone) ) {
                 $_POST['billing_phone'] = SmsAlertcURLOTP::checkPhoneNos($user_phone);
 
-                $getusers = SmsAlertUtility::getUsersByPhone('billing_phone', $user_phone, array( 'exclude' => array( $user_id ) ));
+                $getusers = SmsAlertUtility::getUsersByPhone('billing_phone', $user_phone);
+				$getusers = array_filter(
+					$getusers,
+					function ( $user ) use ( $user_id ) {
+						return (int) $user->ID !== (int) $user_id;
+					}
+				);
                 if (count($getusers) > 0 ) {
                     wc_add_notice(sprintf(__('An account is already registered with this mobile number.', 'sms-alert'), '<strong>Billing Phone</strong>'), 'error');
                 }
@@ -242,15 +254,20 @@ class WooCommerceRegistrationForm extends FormInterface
             return;
         }
         switch ( trim(sanitize_text_field(wp_unslash($_REQUEST['option']))) ) {
-        case 'smsalert_register_otp_validate_submit':
-            $this->handleAjaxRegisterValidateOtp($_REQUEST);
-            break;
         case 'smsalert-registration-with-mobile':
-            $this->handleSignWthOtp();
+		    $verify = check_ajax_referer('smsalert_wp_signupwithmobile_nonce', 'smsalert_signupwithmobile_nonce', false);
+			if (!$verify) {
+				wp_send_json(SmsAlertUtility::_create_json_response(__('Sorry, nonce did not verify.', 'sms-alert'), 'error'));
+			}
+            $this->handleSignWthOtp($_REQUEST);
             break;
 
         case 'signwthmob':
-            $this->processRegistration();
+		    $verify = check_ajax_referer('smsalert_wp_signupwithmobile_nonce', 'smsalert_signupwithmobile_nonce', false);
+			if (!$verify) {
+				wp_send_json(SmsAlertUtility::_create_json_response(__('Sorry, nonce did not verify.', 'sms-alert'), 'error'));
+			}
+            $this->processRegistration($_REQUEST);
             break;
         }
     }
@@ -260,12 +277,8 @@ class WooCommerceRegistrationForm extends FormInterface
      *
      * @return void
      */
-    public function handleSignWthOtp()
+    public function handleSignWthOtp($data)
     {
-        $verify = check_ajax_referer('smsalert_wp_signupwithmobile_nonce', 'smsalert_signupwithmobile_nonce', false);
-        if (!$verify) {
-            wp_send_json(SmsAlertUtility::_create_json_response(__('Sorry, nonce did not verify.', 'sms-alert'), 'error'));
-        }
         if (is_plugin_active('google-captcha/google-captcha.php')) {
             $check_result = apply_filters('gglcptch_verify_recaptcha', true, 'string', 'sa_swm_form');
             if (true !== $check_result ) { 
@@ -273,8 +286,8 @@ class WooCommerceRegistrationForm extends FormInterface
             }
         }
         global $smsalert_phoneLogic;
-        if (isset($_REQUEST['option']) && sanitize_text_field(wp_unslash($_REQUEST['option']) === 'smsalert-registration-with-mobile') ) {
-            $phone_no = ! empty($_REQUEST['billing_phone']) ? sanitize_text_field(wp_unslash($_REQUEST['billing_phone'])) : '';
+        if (isset($data['option']) && sanitize_text_field(wp_unslash($data['option']) === 'smsalert-registration-with-mobile') ) {
+            $phone_no = ! empty($data['billing_phone']) ? sanitize_text_field(wp_unslash($data['billing_phone'])) : '';
 
             $billing_phone = SmsAlertcURLOTP::checkPhoneNos($phone_no);
             if (SmsAlertUtility::isBlank($phone_no)) {
@@ -290,7 +303,7 @@ class WooCommerceRegistrationForm extends FormInterface
 			{
 				wp_send_json(SmsAlertUtility::_create_json_response(__('Multiple accounts are associated with this mobile number. Please contact the site administrator.', 'sms-alert'), 'error'));
 			}
-			$user_id = ( ! empty($results) ) ? $results[0]->user_id : 0;
+			$user_id = ( ! empty($results) ) ? $results[0] : 0;
 			$user_info = get_userdata($user_id);
             $user_login = ( $user_info ) ? $user_info->data->user_login : '';
             $user = get_user_by('login', $user_login);
@@ -308,27 +321,6 @@ class WooCommerceRegistrationForm extends FormInterface
             SmsAlertUtility::initialize_transaction($this->form_session_var3);
 			$_SESSION['sa_login_user_id'] = absint($user_id);
             smsalert_site_challenge_otp(null, null, null, $billing_phone, 'phone', null, SmsAlertUtility::currentPageUrl(), true);
-        }
-    }
-
-    /**
-     * This function validates the OTP entered by user.
-     *
-     * @param int $data Request array.
-     *
-     * @return void
-     */
-    public function handleAjaxRegisterValidateOtp( $data )
-    {
-        SmsAlertUtility::checkSession();
-        if (( ! isset($_SESSION[ $this->form_session_var2 ]) ) && ( ! isset($_SESSION[ $this->form_session_var3 ]) ) ) {
-            return;
-        }
-
-        if (isset($_SESSION['phone_number_mo']) && !empty($data['billing_phone']) && strcmp(sanitize_text_field($_SESSION['phone_number_mo']), $data['billing_phone']) ) {
-            wp_send_json(SmsAlertUtility::_create_json_response(__('The phone number OTP was sent to and the phone number in contact submission do not match.', 'sms-alert'), 'error'));
-        } else {
-            do_action('smsalert_validate_otp', 'phone');
         }
     }
 
@@ -381,23 +373,24 @@ class WooCommerceRegistrationForm extends FormInterface
     {         
          echo do_shortcode('[sa_verify phone_selector="#reg_billing_phone" submit_selector= ".thim-register .submit .button"]'); 
     }
-
-    /**
-     * This function shows error message.
+	
+	/**
+     * Update phone field
      *
-     * @param int    $error_hook Error hook.
-     * @param string $err_msg    Error message.
-     * @param string $type       Type.
+     * @param string $billing_phone billing phone
+     * @param int    $user_id       user id
      *
-     * @return void.
+     * @return void
      */
-    public function show_error_msg( $error_hook = null, $err_msg = null, $type = null )
+    public function saUpdateBillingPhone($billing_phone, $user_id)
     {
-        if (isset($_SESSION[ $this->form_session_var2 ]) ) {
-            wp_send_json(SmsAlertUtility::_create_json_response($err_msg, $type));
-        } else {
-            return new WP_Error($error_hook, $err_msg);
-        }
+       if ( ! empty( $billing_phone ) ) {
+			return SmsAlertcURLOTP::checkPhoneNos( $billing_phone );
+		}
+		if ( '' !== $this->submitted_phone ) {
+			return SmsAlertcURLOTP::checkPhoneNos( $this->submitted_phone );
+		}
+		return $billing_phone;
     }
 
     /**
@@ -416,7 +409,7 @@ class WooCommerceRegistrationForm extends FormInterface
 		}
         SmsAlertUtility::checkSession();
         $user_phone = ( ! empty($_POST['billing_phone']) ) ? sanitize_text_field(wp_unslash($_POST['billing_phone'])) : ''; 
-		
+		$this->submitted_phone = $user_phone;
         if (SmsAlertUtility::isBlank($user_phone) ) {
 			$errors->add(
 				'registration-error-invalid-phone',
@@ -553,7 +546,7 @@ class WooCommerceRegistrationForm extends FormInterface
             });
         });});';
         if (! wp_script_is('sainlinescript-handle-footer', 'enqueued') ) {
-               wp_register_script('sainlinescript-handle-footer', '', [], '', true);
+               wp_register_script('sainlinescript-handle-footer', '', [], SmsAlertConstants::SA_VERSION, true);
                wp_enqueue_script('sainlinescript-handle-footer');
         }        
         wp_add_inline_script("sainlinescript-handle-footer", $inline_script);
@@ -683,16 +676,12 @@ class WooCommerceRegistrationForm extends FormInterface
      *
      * @return array.
      */
-    public function processRegistration()
+    public function processRegistration($data)
     {
-		$verify = check_ajax_referer('smsalert_wp_signupwithmobile_nonce', 'smsalert_signupwithmobile_nonce', false);
-        if (!$verify) {
-            wp_send_json(SmsAlertUtility::_create_json_response(__('Sorry, nonce did not verify.', 'sms-alert'), 'error'));
-        }
         SmsAlertUtility::checkSession();
-        if (isset($_POST['smsalert_name']) && $_POST['smsalert_name']!='' && isset($_SESSION['sa_mobile_verified']) && isset($_SESSION['sa_mobile'])) {
-            $mail = isset($_POST['email']) ? sanitize_email(wp_unslash($_POST['email'])) : '';
-            $m  = isset($_REQUEST['billing_phone']) ? sanitize_text_field(wp_unslash($_REQUEST['billing_phone'])) : '';
+        if (isset($data['smsalert_name']) && $data['smsalert_name']!='' && isset($_SESSION['sa_mobile_verified']) && isset($_SESSION['sa_mobile'])) {
+            $mail = isset($data['email']) ? sanitize_email(wp_unslash($data['email'])) : '';
+            $m  = isset($data['billing_phone']) ? sanitize_text_field(wp_unslash($data['billing_phone'])) : '';
 			$m_normalized  = SmsAlertcURLOTP::checkPhoneNos($m);
 			if($m_normalized !== $_SESSION['sa_mobile'])
 			{
@@ -728,8 +717,8 @@ class WooCommerceRegistrationForm extends FormInterface
 				}
 
                 $user_login  = $user_info->data->user_login;
-                if (! empty($_POST['redirect']) ) {
-                    $redirect = wp_sanitize_redirect(wp_unslash($_POST['redirect']));
+                if (! empty($data['redirect']) ) {
+                    $redirect = wp_sanitize_redirect(wp_unslash($data['redirect']));
                 } elseif (wp_get_referer() ) {
                     $redirect = wp_get_referer();
                 }
@@ -753,7 +742,8 @@ class WooCommerceRegistrationForm extends FormInterface
                 wp_safe_redirect($redirect);
                 exit();
             }
-
+            
+			$this->submitted_phone = $m_normalized;
             // important.
             $mobileaccp = 1;
             $userdata = array();
@@ -817,8 +807,8 @@ class WooCommerceRegistrationForm extends FormInterface
 					wp_set_auth_cookie($new_customer);
 				}
 
-                if (! empty($_POST['redirect']) ) {
-                    $redirect = sanitize_text_field(wp_unslash($_POST['redirect']));
+                if (! empty($data['redirect']) ) {
+                    $redirect = sanitize_text_field(wp_unslash($data['redirect']));
                 } elseif (wp_get_referer() ) {
                     $redirect = wp_get_referer();
                 }

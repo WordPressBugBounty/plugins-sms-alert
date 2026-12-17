@@ -57,7 +57,6 @@
                     if (ab_cart_phone.length >= 1) { //Checking if the phone number is longer than 1 digit
                         //If Phone valid
                         var ab_cart_name                 = $("#billing_first_name,#billing-first_name").val();
-                        var ab_cart_nonce                 = $("#woocommerce-process-checkout-nonce").val();
                         var ab_cart_surname             = $("#billing_last_name,#billing-last_name").val();
                         var ab_cart_phone                 = mob_field.val();
                         var ab_cart_country             = $("#billing_country,#billing-country").val();
@@ -96,7 +95,6 @@
                         var data = {
                             action:                            "save_data",
                             ab_cart_email:                  ab_cart_email,
-                            abcart_nonce:            ab_cart_nonce,
                             ab_cart_name:                  ab_cart_name,
                             ab_cart_surname:              ab_cart_surname,
                             ab_cart_phone:                  ab_cart_phone,
@@ -124,7 +122,7 @@
                         timer = setTimeout(
                             function () {
                                 $.post(
-                                    ab_cart_checkout_form_data.ajaxurl, data, //Ajaxurl coming from localized script and contains the link to wp-admin/admin-ajax.php file that handles AJAX requests on Wordpress
+                                    ab_cart_checkout_form_data.rest_url, data, //Ajaxurl coming from localized script and contains the link to wp-admin/admin-ajax.php file that handles AJAX requests on Wordpress
                                     function (response) {
                                         //console.log(response);
                                         //If we have successfully captured abandoned cart, we do not have to display Exit intent form anymore

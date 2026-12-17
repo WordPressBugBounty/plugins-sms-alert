@@ -20,7 +20,7 @@ if (! is_plugin_active('uncanny-automator/uncanny-automator.php') ) {
     return;   
 }
 
-add_action('automator_add_integration', 'SAintegrationLoadFiles');
+add_action('automator_add_integration', 'smsalert_integrationLoadFiles');
 
 /**
  * SAintegration load files
@@ -29,15 +29,15 @@ add_action('automator_add_integration', 'SAintegrationLoadFiles');
  * 
  * @return void
  */
-function SAintegrationLoadFiles()
+function smsalert_integrationLoadFiles()
 {
     
     if (! class_exists('\Uncanny_Automator\Integration') ) {
         return;
     }    
     $helpers = new SAAutoMateHelpers();
-    new SAUncanny_Automator($helpers);
-    new Send_SMS($helpers);
+    new SMSAlertUncanny_Automator($helpers);
+    new SMSAlert_Send_SMS($helpers);
     add_action('wp_ajax_automator_sample_get_posts', array( $helpers, 'ajax_get_posts' ));    
 }
  
@@ -52,9 +52,9 @@ function SAintegrationLoadFiles()
  * @license  URI: http://www.gnu.org/licenses/gpl-2.0.html
  * @link     https://www.smsalert.co.in/
  
- * Class SAUncanny_Automator
+ * Class SMSAlertUncanny_Automator
  */
-class SAUncanny_Automator extends \Uncanny_Automator\Integration
+class SMSAlertUncanny_Automator extends \Uncanny_Automator\Integration
 {
     
     /**
@@ -67,7 +67,7 @@ class SAUncanny_Automator extends \Uncanny_Automator\Integration
     protected function setup()
     {
     
-        $this->set_integration('SAUncanny_Automator');
+        $this->set_integration('SMSAlertUncanny_Automator');
         $this->set_name('SMS Alert');
         $this->set_icon_url(plugin_dir_url(__FILE__) . '../images/www.smsalert.co.in.png');
     }
@@ -197,9 +197,9 @@ class SAAutoMateHelpers
  * @license  URI: http://www.gnu.org/licenses/gpl-2.0.html
  * @link     https://www.smsalert.co.in/
  *
- * Class Send_SMS
+ * Class SMSAlert_Send_SMS
  */
-class Send_SMS extends \Uncanny_Automator\Recipe\Action
+class SMSAlert_Send_SMS extends \Uncanny_Automator\Recipe\Action
 {
 
     /**
@@ -209,8 +209,8 @@ class Send_SMS extends \Uncanny_Automator\Recipe\Action
      */
     protected function setup_action()
     {
-        $this->set_integration('SAUncanny_Automator');
-        $this->set_action_code('Send_SMS');
+        $this->set_integration('SMSAlertUncanny_Automator');
+        $this->set_action_code('SMSAlert_Send_SMS');
         $this->set_action_meta('sa_mobile');
 		// translators: %1$s: Action metadata used as the number field identifier.
         $this->set_sentence(sprintf(esc_attr__('Send an sms to {{a number:%1$s}} from SMS Alert', 'sms-alert'), $this->get_action_meta()));
